@@ -6,6 +6,19 @@ namespace SophosXgsLiveLogViewer.Tests;
 public sealed class LogEntryCollectionTests
 {
     [Fact]
+    public void PrependNewestBatch_ReplacesFlowsAndRemovesRowsThatNoLongerMatchFilter()
+    {
+        var entries = new LogEntryCollection();
+        entries.ReplaceWith([new LogEntry { CorrelationKey = "dns", RawLine = "NEW" }, Entry("other")]);
+        entries.PrependNewestBatch([
+            new LogEntry { CorrelationKey = "dns", RawLine = "UPDATE" },
+            new LogEntry { CorrelationKey = "dns", RawLine = "DESTROY" }], 10, new HashSet<string> { "dns" });
+        Assert.Equal(new[] { "DESTROY", "other" }, entries.Select(entry => entry.RawLine));
+        entries.PrependNewestBatch([], 10, new HashSet<string> { "dns" });
+        Assert.Equal("other", Assert.Single(entries).RawLine);
+    }
+
+    [Fact]
     public void PrependNewestBatch_KeepsNewestAtTopAndCapsRows()
     {
         var entries = new LogEntryCollection();

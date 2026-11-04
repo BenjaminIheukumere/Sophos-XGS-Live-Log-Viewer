@@ -4,5 +4,6 @@ public enum LogDisposition
 {
     Neutral,
     Allowed,
-    Denied
+    Denied,
+    Replied
 }

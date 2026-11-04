@@ -51,4 +51,26 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
+          fail_on_unmatched_files: true
           files: dist/Sophos-XGS-Live-Log-Viewer-${{ github.ref_name }}-win-x64.exe
+
+      - name: Publish verified release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "Sophos-XGS-Live-Log-Viewer-$env:RELEASE_TAG-win-x64.exe"
+          $local = Get-Item -LiteralPath (Join-Path dist $name)
+          $hash = (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot verify draft release.' }
+          $release = $json | ConvertFrom-Json
+          $assets = @($release.assets | Where-Object name -eq $name)
+          if ($assets.Count -ne 1 -or $assets[0].size -ne $local.Length -or $assets[0].digest -ne "sha256:$hash") {
+            throw 'Release EXE size or SHA-256 mismatch. Release remains a draft.'
+          }
+          gh release edit $env:RELEASE_TAG --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }

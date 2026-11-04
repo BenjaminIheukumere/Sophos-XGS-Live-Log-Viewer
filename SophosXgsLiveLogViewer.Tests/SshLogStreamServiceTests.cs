@@ -5,6 +5,15 @@ namespace SophosXgsLiveLogViewer.Tests;
 public sealed class SshLogStreamServiceTests
 {
     [Fact]
+    public void FastStream_SubscribesToReplyAndFinalStateEventsWithoutPolling()
+    {
+        var method = typeof(SshLogStreamService).GetMethod("BuildCpuShellPrelude", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        var command = (string)method.Invoke(null, null)!;
+        Assert.Contains("conntrack -E -b 4194304 -e NEW,UPDATE,DESTROY", command);
+        Assert.DoesNotContain("conntrack -L", command);
+    }
+
+    [Fact]
     public void TryParseCpuUsage_ParsesTotalAndCores()
     {
         var parsed = SshLogStreamService.TryParseCpuUsage(

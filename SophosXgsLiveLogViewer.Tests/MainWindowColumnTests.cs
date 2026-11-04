@@ -6,6 +6,7 @@ using System.Windows.Controls.Primitives;
 using SophosXgsLiveLogViewer.App;
 using SophosXgsLiveLogViewer.App.Models;
 using SophosXgsLiveLogViewer.App.Services;
+using SophosXgsLiveLogViewer.App.ViewModels;
 
 namespace SophosXgsLiveLogViewer.Tests;
 
@@ -26,6 +27,7 @@ public sealed class MainWindowColumnTests
                 app.InitializeComponent();
                 window = new MainWindow();
                 var grid = (DataGrid)window.FindName("LogGrid");
+                grid.ItemsSource = (LogEntryCollection)window.DataContext;
                 var source = (ComboBox)window.FindName("ActiveLogCombo");
                 source.SelectedItem = LogDefinition.Find("firewall");
 
@@ -74,6 +76,7 @@ public sealed class MainWindowColumnTests
                 }
                 Assert.Single(Keys(grid));
                 Assert.Single(picker.Items.OfType<MenuItem>(), item => item.IsChecked);
+                VerifyFlowUpdates(window, grid);
             }
             catch (Exception ex)
             {
@@ -100,6 +103,51 @@ public sealed class MainWindowColumnTests
     }
 
     private static string[] Keys(DataGrid grid) => grid.Columns.Select(column => column.SortMemberPath).ToArray();
+
+    private static void VerifyFlowUpdates(MainWindow window, DataGrid grid)
+    {
+        Call(window, "Clear_Click", window, new RoutedEventArgs());
+        var pause = (ToggleButton)window.FindName("PauseLiveScrollButton");
+        var conditions = (ICollection<FilterCondition>)typeof(MainWindow)
+            .GetField("_filterConditions", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+        LogEntry Event(string kind, int id, bool replied) => SophosLogParser.ParseConntrackFastEvents(
+            $"[{kind}] proto=udp orig-src=192.0.2.10 orig-dst=203.0.113.53 orig-sport=50001 orig-dport=53 {(replied ? "" : "[UNREPLIED]")} reply-src=203.0.113.53 reply-dst=192.0.2.10 id={id} startstamp=1800000000 policytype=0 fw_action=0", "ui-test").Single();
+        void Push(LogEntry entry)
+        {
+            Call(window, "OnLogEntryReceived", entry);
+            Call(window, "DrainPendingEntries");
+        }
+
+        var first = Event("NEW", 1, false);
+        Push(first);
+        pause.IsChecked = true;
+        var reply = Event("UPDATE", 1, true);
+        Push(reply);
+        Assert.Same(first, Assert.Single(grid.Items.Cast<LogEntry>()));
+        pause.IsChecked = false;
+        Assert.Same(reply, Assert.Single(grid.Items.Cast<LogEntry>()));
+
+        conditions.Add(new FilterCondition { Field = "log_subtype", Operator = "Equals", Value = "Unconfirmed" });
+        Call(window, "RebuildVisibleRows");
+        Assert.Empty(grid.Items);
+        Push(Event("NEW", 2, false));
+        Assert.Single(grid.Items);
+        Push(Event("UPDATE", 2, true));
+        Assert.Empty(grid.Items);
+
+        Call(window, "OnLogEntryReceived", Event("NEW", 3, false));
+        Call(window, "OnLogEntryReceived", Event("UPDATE", 3, true));
+        Call(window, "DrainPendingEntries");
+        Assert.Empty(grid.Items);
+        conditions.Clear();
+        Call(window, "RebuildVisibleRows");
+        Assert.Equal(3, grid.Items.Count);
+        Assert.All(grid.Items.Cast<LogEntry>(), entry => Assert.Equal(LogDisposition.Replied, entry.Disposition));
+
+        grid.SelectedItem = reply;
+        Call(window, "ShowRawLog_Click", window, new RoutedEventArgs());
+        Assert.Equal("Raw log: " + reply.RawLine, ((TextBlock)window.FindName("StatusText")).Text);
+    }
 
     private static void Receive(MainWindow window, string raw, string source)
     {

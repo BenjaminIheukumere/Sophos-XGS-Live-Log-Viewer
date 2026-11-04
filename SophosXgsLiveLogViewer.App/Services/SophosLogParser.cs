@@ -93,7 +93,7 @@ public static partial class SophosLogParser
         return entry is not null;
     }
 
-    public static IReadOnlyList<LogEntry> ParseConntrackFastEvents(string rawLine)
+    public static IReadOnlyList<LogEntry> ParseConntrackFastEvents(string rawLine, string connectionScope = "")
     {
         if (string.IsNullOrWhiteSpace(rawLine)
             || !rawLine.Contains("orig-src=", StringComparison.OrdinalIgnoreCase)
@@ -102,7 +102,7 @@ public static partial class SophosLogParser
             return [];
         }
 
-        var fields = ParseFields(rawLine);
+        var fields = ParseFields(rawLine, conntrack: true);
         NormalizeAliases(fields);
 
         if (!fields.ContainsKey("src_ip") || !fields.ContainsKey("dst_ip"))
@@ -116,6 +116,9 @@ public static partial class SophosLogParser
             fields["conntrack_event"] = eventMatch.Groups["event"].Value;
         }
 
+        var replyObserved = HasConntrackReply(rawLine, fields);
+        fields["connection_state"] = replyObserved ? "Replied" : "No reply observed";
+
         // A zero conntrack action also occurs for local services allowed by an ACL.
         // Only an explicit decision or a known allow value can establish a verdict.
         var disposition = ClassifyDisposition(fields);
@@ -127,8 +130,8 @@ public static partial class SophosLogParser
         }
         else if (disposition == LogDisposition.Neutral)
         {
-            fields["status"] = "Unconfirmed";
-            fields["log_subtype"] = "Unconfirmed";
+            fields["status"] = replyObserved ? "Replied" : "Unconfirmed";
+            fields["log_subtype"] = fields["status"];
         }
 
         if (fields.TryGetValue("startstamp", out var startStamp) && !fields.ContainsKey("event_timestamp"))
@@ -138,28 +141,28 @@ public static partial class SophosLogParser
 
         var entries = new List<LogEntry>
         {
-            BuildFastConntrackEntry(rawLine, fields, "Firewall", IsNonZero(fields, "fw_rule_id") ? "Firewall Rule" : "Connection Tracking", "Firewall")
+            BuildFastConntrackEntry(rawLine, fields, "Firewall", IsNonZero(fields, "fw_rule_id") ? "Firewall Rule" : "Connection Tracking", connectionScope)
         };
 
         if (IsNonZero(fields, "webfltid") || IsNonZero(fields, "catid"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "HTTP", "Web filter"));
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Web Content Policy", "Web content policy"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "HTTP", connectionScope));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Web Content Policy", connectionScope));
         }
 
         if (IsNonZero(fields, "appfltid") || IsNonZero(fields, "appid") || IsNonZero(fields, "appcatid"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Application", "Application filter"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Application", connectionScope));
         }
 
         if (IsNonZero(fields, "ips") || IsNonZero(fields, "ipspid") || IsNonZero(fields, "ips_nfqueue"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "IDP", "IPS", "IPS"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "IDP", "IPS", connectionScope));
         }
 
         if (IsNonZero(fields, "tlsruleid") || IsNonZero(fields, "icapid"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "SSL", "SSL/TLS Inspection", "SSL/TLS inspection"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "SSL", "SSL/TLS Inspection", connectionScope));
         }
 
         if (IsNonZero(fields, "sdwan_ruleid[0]")
@@ -167,12 +170,12 @@ public static partial class SophosLogParser
             || IsNonZero(fields, "sdwan_profileid[0]")
             || IsNonZero(fields, "sdwan_profileid[1]"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "SD-WAN", "SD-WAN", "SD-WAN"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "SD-WAN", "SD-WAN", connectionScope));
         }
 
         if (IsNonZero(fields, "hb_src") || IsNonZero(fields, "hb_dst"))
         {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Heartbeat", "Heartbeat", "Security Heartbeat"));
+            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Heartbeat", "Heartbeat", connectionScope));
         }
 
         return entries;
@@ -205,7 +208,7 @@ public static partial class SophosLogParser
         return true;
     }
 
-    private static LogEntry BuildEntry(string rawLine, string sourceLogFile, IReadOnlyDictionary<string, string> fields)
+    private static LogEntry BuildEntry(string rawLine, string sourceLogFile, IReadOnlyDictionary<string, string> fields, string correlationKey = "")
     {
         var subtype = Get(fields, "log_subtype");
         var status = Get(fields, "status");
@@ -213,6 +216,7 @@ public static partial class SophosLogParser
 
         return new LogEntry
         {
+            CorrelationKey = correlationKey,
             OccurredAt = ParseTimestamp(fields),
             SourceLogFile = sourceLogFile,
             LogType = Get(fields, "log_type"),
@@ -254,9 +258,10 @@ public static partial class SophosLogParser
             || fields.ContainsKey("message");
     }
 
-    private static Dictionary<string, string> ParseFields(string rawLine)
+    private static Dictionary<string, string> ParseFields(string rawLine, bool conntrack = false)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var direction = string.Empty;
 
         foreach (Match match in KeyValueRegex().Matches(rawLine))
         {
@@ -268,6 +273,15 @@ public static partial class SophosLogParser
             if (!string.IsNullOrWhiteSpace(key))
             {
                 fields[key] = value.Trim();
+                if (conntrack)
+                {
+                    if (key == "orig-src") direction = "orig";
+                    if (key == "reply-src") direction = "reply";
+                    if (direction.Length > 0 && key is "packets" or "bytes" or "type" or "code")
+                    {
+                        fields[direction + "-" + key] = value.Trim();
+                    }
+                }
             }
         }
 
@@ -276,6 +290,7 @@ public static partial class SophosLogParser
 
     private static void NormalizeAliases(Dictionary<string, string> fields)
     {
+        CopyAlias(fields, "proto", "protocol");
         CopyAlias(fields, "sourceip", "src_ip");
         CopyAlias(fields, "source_ip", "src_ip");
         CopyAlias(fields, "srcip", "src_ip");
@@ -441,6 +456,8 @@ public static partial class SophosLogParser
                     or "pass" or "passed" or "success" or "successful" or "clean" or "delivered"
                     or "established" or "decrypt" or "decrypted":
                     return LogDisposition.Allowed;
+                case "replied":
+                    return LogDisposition.Replied;
             }
         }
 
@@ -454,7 +471,7 @@ public static partial class SophosLogParser
         IReadOnlyDictionary<string, string> sourceFields,
         string logType,
         string component,
-        string label)
+        string connectionScope)
     {
         var fields = new Dictionary<string, string>(sourceFields, StringComparer.OrdinalIgnoreCase)
         {
@@ -470,7 +487,31 @@ public static partial class SophosLogParser
             fields["log_subtype"] = "Unconfirmed";
         }
 
-        return BuildEntry(rawLine, "conntrack", fields);
+        var key = string.Empty;
+        if (IsNonZero(fields, "id") && IsNonZero(fields, "startstamp"))
+        {
+            var category = logType == "Firewall" ? "Firewall" : component;
+            key = string.Join('\u001f', connectionScope, logType, category, Get(fields, "id"),
+                Get(fields, "startstamp"), Get(fields, "protocol"), Get(fields, "src_ip"),
+                Get(fields, "dst_ip"), Get(fields, "src_port"), Get(fields, "dst_port"));
+        }
+        return BuildEntry(rawLine, "conntrack", fields, key);
+    }
+
+    private static bool HasConntrackReply(string rawLine, IReadOnlyDictionary<string, string> fields)
+    {
+        if (rawLine.Contains("[UNREPLIED]", StringComparison.OrdinalIgnoreCase)) return false;
+        if (ulong.TryParse(Get(fields, "reply-packets"), out var packets) && packets > 0) return true;
+        if (rawLine.Contains("[ASSURED]", StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Native conntrack text emits [UNREPLIED] iff IPS_SEEN_REPLY is unset.
+        // Require a complete native record; the reply tuple alone exists even before a reply.
+        return IsNonZero(fields, "id") && IsNonZero(fields, "startstamp")
+            && fields.ContainsKey("fw_action") && fields.ContainsKey("policytype")
+            && !string.IsNullOrEmpty(Get(fields, "reply-src"))
+            && !string.IsNullOrEmpty(Get(fields, "reply-dst"))
+            && !string.IsNullOrEmpty(Get(fields, "protocol"))
+            && !string.IsNullOrEmpty(Get(fields, "conntrack_event"));
     }
 
     private static bool IsNonZero(IReadOnlyDictionary<string, string> fields, string key)

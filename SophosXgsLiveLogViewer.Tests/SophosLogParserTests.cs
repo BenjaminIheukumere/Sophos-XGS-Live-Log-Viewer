@@ -6,6 +6,66 @@ namespace SophosXgsLiveLogViewer.Tests;
 public sealed class SophosLogParserTests
 {
     [Theory]
+    [InlineData("udp", "orig-dport=53 reply-sport=53")]
+    [InlineData("tcp", "state=ESTABLISHED orig-dport=53 reply-sport=53")]
+    [InlineData("icmp", "type=8 code=0")]
+    [InlineData("icmpv6", "type=128 code=0")]
+    public void Conntrack_NativeReplyUpdateIsRepliedWithoutInventingPolicyAllow(string protocol, string extra)
+    {
+        var raw = $"[UPDATE] proto={protocol} orig-src=192.0.2.10 orig-dst=203.0.113.53 {extra} reply-src=203.0.113.53 reply-dst=192.0.2.10 id=123 startstamp=1800000000 policytype=0 fw_action=0 fwid=0";
+        var entry = SophosLogParser.ParseConntrackFastEvents(raw).Single();
+        Assert.Equal(LogDisposition.Replied, entry.Disposition);
+        Assert.Equal("Replied", entry.Subtype);
+        Assert.Equal(protocol, entry.Protocol);
+        Assert.Equal(raw, entry.RawLine);
+    }
+
+    [Theory]
+    [InlineData("[NEW] [UNREPLIED]")]
+    [InlineData("[UPDATE] [UNREPLIED]")]
+    [InlineData("[DESTROY] [UNREPLIED]")]
+    public void Conntrack_ReplyTupleDoesNotProveAnActualReply(string prefix)
+    {
+        var entry = SophosLogParser.ParseConntrackFastEvents(
+            $"{prefix} proto=icmp orig-src=192.0.2.10 orig-dst=203.0.113.1 reply-src=203.0.113.1 reply-dst=192.0.2.10 id=123 startstamp=1800000000 policytype=0 fw_action=0").Single();
+        Assert.Equal(LogDisposition.Neutral, entry.Disposition);
+        Assert.Equal("Unconfirmed", entry.Subtype);
+    }
+
+    [Fact]
+    public void Conntrack_PreservesBothCounterDirectionsAndExplicitDeny()
+    {
+        const string raw = "[DESTROY] proto=udp orig-src=192.0.2.10 orig-dst=203.0.113.53 packets=5 bytes=400 reply-src=203.0.113.53 reply-dst=192.0.2.10 packets=2 bytes=600 fw_action=0";
+        var entry = SophosLogParser.ParseConntrackFastEvents(raw).Single();
+        Assert.Equal("5", entry.Fields["orig-packets"]);
+        Assert.Equal("2", entry.Fields["reply-packets"]);
+        Assert.Equal("400", entry.Fields["orig-bytes"]);
+        Assert.Equal("600", entry.Fields["reply-bytes"]);
+        Assert.Equal(LogDisposition.Replied, entry.Disposition);
+        Assert.Equal(LogDisposition.Denied, SophosLogParser.ParseConntrackFastEvents(raw + " status=Deny").Single().Disposition);
+    }
+
+    [Fact]
+    public void Conntrack_IncompleteRecordDoesNotInferReplyFromMissingFlag()
+    {
+        var entry = SophosLogParser.ParseConntrackFastEvents("[UPDATE] proto=udp orig-src=192.0.2.10 orig-dst=203.0.113.53 reply-src=203.0.113.53 reply-dst=192.0.2.10 fw_action=0").Single();
+        Assert.Equal(LogDisposition.Neutral, entry.Disposition);
+    }
+
+    [Fact]
+    public void Conntrack_CorrelationSurvivesRuleAssignmentButSeparatesSessionsAndReusedIds()
+    {
+        const string tuple = "proto=udp orig-src=192.0.2.10 orig-dst=203.0.113.53 orig-sport=50001 orig-dport=53 id=42 startstamp=1800000000";
+        var first = SophosLogParser.ParseConntrackFastEvents("[NEW] " + tuple + " fwid=0 fw_action=0", "session1").Single();
+        var update = SophosLogParser.ParseConntrackFastEvents("[UPDATE] " + tuple + " fwid=6 fw_action=1", "session1").Single();
+        Assert.NotEmpty(first.CorrelationKey);
+        Assert.Equal(first.CorrelationKey, update.CorrelationKey);
+        Assert.NotEqual(first.CorrelationKey, SophosLogParser.ParseConntrackFastEvents("[NEW] " + tuple, "session2").Single().CorrelationKey);
+        Assert.NotEqual(first.CorrelationKey, SophosLogParser.ParseConntrackFastEvents("[NEW] " + tuple.Replace("1800000000", "1800000001"), "session1").Single().CorrelationKey);
+        Assert.Empty(SophosLogParser.ParseConntrackFastEvents("[NEW] orig-src=192.0.2.10 orig-dst=203.0.113.53").Single().CorrelationKey);
+    }
+
+    [Theory]
     [InlineData("udp", "53", "0")]
     [InlineData("tcp", "53", "0")]
     [InlineData("udp", "123", "0")]

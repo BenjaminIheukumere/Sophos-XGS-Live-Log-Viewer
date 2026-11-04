@@ -2,6 +2,9 @@ namespace SophosXgsLiveLogViewer.App.Models;
 
 public sealed class LogEntry
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CorrelationKey { get; init; } = string.Empty;
+
     public DateTimeOffset ReceivedAt { get; init; } = DateTimeOffset.Now;
 
     public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.Now;

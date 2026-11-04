@@ -344,6 +344,7 @@
                                   IsReadOnly="True"
                                   ItemsSource="{Binding}"
                                   PreviewMouseLeftButtonUp="LogGrid_PreviewMouseLeftButtonUp"
+                                  PreviewMouseRightButtonDown="LogGrid_PreviewMouseRightButtonDown"
                                   RowHeight="34"
                                   ScrollViewer.CanContentScroll="True"
                                   ScrollViewer.IsDeferredScrollingEnabled="True"
@@ -351,6 +352,13 @@
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.ScrollUnit="Item"
                                   VirtualizingPanel.VirtualizationMode="Recycling">
+                            <DataGrid.ContextMenu>
+                                <ContextMenu Closed="LogContextMenu_Closed">
+                                    <MenuItem Header="Show raw log" Click="ShowRawLog_Click" />
+                                    <MenuItem Header="Copy raw log" Click="CopyRawLog_Click"
+                                              ToolTip="Copy the complete raw log line. May contain sensitive data." />
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
                             <DataGrid.RowStyle>
                                 <Style TargetType="DataGridRow">
                                     <Setter Property="Background" Value="{StaticResource NeutralRowBrush}" />
@@ -361,6 +369,9 @@
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding Disposition}" Value="Allowed">
                                             <Setter Property="Background" Value="{StaticResource AllowedBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Disposition}" Value="Replied">
+                                            <Setter Property="Background" Value="#123338" />
                                         </DataTrigger>
                                         <Trigger Property="IsSelected" Value="True">
                                             <Setter Property="Background" Value="#07344B" />

@@ -23,6 +23,7 @@ public sealed partial class SshLogStreamService : IDisposable
     private ShellStream? _shell;
     private Task? _stopTask;
     private int _ignoredRowsReported;
+    private string _connectionScope = string.Empty;
     private bool _disposed;
 
     public async Task RunAsync(
@@ -38,6 +39,7 @@ public sealed partial class SshLogStreamService : IDisposable
     {
         ThrowIfDisposed();
         _ignoredRowsReported = 0;
+        _connectionScope = Guid.NewGuid().ToString("N");
         _eventDbColumns.Clear();
         lock (_lineLock)
         {
@@ -370,7 +372,7 @@ SXLV_START_FAST_FIREWALL_STREAM() {
         return
     fi
 
-    ( /bin/conntrack -E -b 4194304 -e NEW 2>/dev/null | while IFS= read -r SXLV_CT_ROW; do
+    ( /bin/conntrack -E -b 4194304 -e NEW,UPDATE,DESTROY 2>/dev/null | while IFS= read -r SXLV_CT_ROW; do
         [ -n "$SXLV_CT_ROW" ] && printf '__SXLV_CONNTRACK__%s%s\n' "$SXLV_SEP" "$SXLV_CT_ROW"
     done ) &
     SXLV_CT_PID=$!
@@ -682,7 +684,7 @@ SXLV_START_FAST_FILE_TAILS() {
             case "__SXLV_CONNTRACK__":
                 if (parts.Length > 1)
                 {
-                    foreach (var conntrackEntry in SophosLogParser.ParseConntrackFastEvents(parts[1]))
+                    foreach (var conntrackEntry in SophosLogParser.ParseConntrackFastEvents(parts[1], _connectionScope))
                     {
                         if (filter.IsMatch(conntrackEntry))
                         {

@@ -27,7 +27,7 @@ public partial class MainWindow : Window
 
     private readonly ObservableCollection<FirewallProfile> _profiles = [];
     private readonly LogEntryCollection _entries = [];
-    private readonly Queue<LogEntry> _entryBuffer = [];
+    private readonly LogEntryBuffer _entryBuffer = new(MaxBufferedRows);
     private readonly ConcurrentQueue<LogEntry> _pendingEntries = new();
     private readonly ObservableCollection<string> _diagnostics = [];
     private readonly ObservableCollection<FilterCondition> _filterConditions = [];
@@ -56,6 +56,7 @@ public partial class MainWindow : Window
     private bool _isClosing;
     private bool _shutdownCompleted;
     private bool _resourcesDisposed;
+    private LogEntry? _contextLogEntry;
 
     public MainWindow()
     {
@@ -678,6 +679,39 @@ public partial class MainWindow : Window
         }
     }
 
+    private void LogGrid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject source && FindAncestor<DataGridRow>(source) is { } row)
+        {
+            LogGrid.SelectedItem = row.Item;
+            _contextLogEntry = row.Item as LogEntry;
+        }
+    }
+
+    private void ShowRawLog_Click(object sender, RoutedEventArgs e)
+    {
+        if ((_contextLogEntry ?? LogGrid.SelectedItem as LogEntry) is { } entry) SetStatus("Raw log: " + entry.RawLine);
+    }
+
+    private void CopyRawLog_Click(object sender, RoutedEventArgs e)
+    {
+        if ((_contextLogEntry ?? LogGrid.SelectedItem as LogEntry) is not { } entry) return;
+        try
+        {
+            Clipboard.SetText(entry.RawLine);
+            SetStatus("Copied raw log: " + entry.RawLine);
+        }
+        catch (ExternalException ex)
+        {
+            SetStatus("Clipboard unavailable: " + ex.Message);
+        }
+    }
+
+    private void LogContextMenu_Closed(object sender, RoutedEventArgs e)
+    {
+        _contextLogEntry = null;
+    }
+
     private void AddProfile_Click(object sender, RoutedEventArgs e)
     {
         var profile = new FirewallProfile
@@ -782,6 +816,8 @@ public partial class MainWindow : Window
         }
 
         var visibleBatch = new List<LogEntry>(MaxUiBatchSize);
+        var changedKeys = new HashSet<string>(StringComparer.Ordinal);
+        var latestActive = new Dictionary<string, LogEntry>(StringComparer.Ordinal);
         var activeFieldsChanged = false;
         var processed = 0;
 
@@ -789,17 +825,17 @@ public partial class MainWindow : Window
         {
             processed++;
             _received++;
-            _entryBuffer.Enqueue(entry);
-
-            while (_entryBuffer.Count > MaxBufferedRows)
-            {
-                _entryBuffer.Dequeue();
-            }
+            _entryBuffer.AddOrUpdate(entry);
 
             var matchesActiveLog = MatchesSelectedLogAndMode(entry);
             if (matchesActiveLog)
             {
                 activeFieldsChanged |= AddObservedFields(_activeLog.Key, entry);
+                if (PauseLiveScrollButton.IsChecked != true && entry.CorrelationKey.Length > 0)
+                {
+                    changedKeys.Add(entry.CorrelationKey);
+                    latestActive[entry.CorrelationKey] = entry;
+                }
             }
 
             if (!matchesActiveLog || !MatchesFilterConditions(entry))
@@ -816,9 +852,12 @@ public partial class MainWindow : Window
             visibleBatch.Add(entry);
         }
 
-        if (visibleBatch.Count > 0)
+        // Only the last state of a flow in this batch may satisfy a filter.
+        visibleBatch.RemoveAll(entry => entry.CorrelationKey.Length > 0
+            && !ReferenceEquals(latestActive.GetValueOrDefault(entry.CorrelationKey), entry));
+        if (visibleBatch.Count > 0 || changedKeys.Count > 0)
         {
-            _entries.PrependNewestBatch(visibleBatch, MaxVisibleRows);
+            _entries.PrependNewestBatch(visibleBatch, MaxVisibleRows, changedKeys);
             _displayed += visibleBatch.Count;
         }
 
