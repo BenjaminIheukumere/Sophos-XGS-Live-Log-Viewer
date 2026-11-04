@@ -116,16 +116,19 @@ public static partial class SophosLogParser
             fields["conntrack_event"] = eventMatch.Groups["event"].Value;
         }
 
-        var action = fields.TryGetValue("fw_action", out var fwAction) ? fwAction : string.Empty;
-        if (string.Equals(action, "1", StringComparison.OrdinalIgnoreCase))
+        // A zero conntrack action also occurs for local services allowed by an ACL.
+        // Only an explicit decision or a known allow value can establish a verdict.
+        var disposition = ClassifyDisposition(fields);
+        if (disposition == LogDisposition.Neutral
+            && string.Equals(Get(fields, "fw_action"), "1", StringComparison.Ordinal))
         {
             fields["status"] = "Allow";
             fields["log_subtype"] = "Allowed";
         }
-        else if (string.Equals(action, "0", StringComparison.OrdinalIgnoreCase))
+        else if (disposition == LogDisposition.Neutral)
         {
-            fields["status"] = "Deny";
-            fields["log_subtype"] = "Denied";
+            fields["status"] = "Unconfirmed";
+            fields["log_subtype"] = "Unconfirmed";
         }
 
         if (fields.TryGetValue("startstamp", out var startStamp) && !fields.ContainsKey("event_timestamp"))
@@ -135,7 +138,7 @@ public static partial class SophosLogParser
 
         var entries = new List<LogEntry>
         {
-            BuildFastConntrackEntry(rawLine, fields, "Firewall", IsNonZero(fields, "fw_rule_id") ? "Firewall Rule" : "Appliance Access", "Firewall")
+            BuildFastConntrackEntry(rawLine, fields, "Firewall", IsNonZero(fields, "fw_rule_id") ? "Firewall Rule" : "Connection Tracking", "Firewall")
         };
 
         if (IsNonZero(fields, "webfltid") || IsNonZero(fields, "catid"))
@@ -230,7 +233,7 @@ public static partial class SophosLogParser
             Protocol = Get(fields, "protocol"),
             Message = FirstNonEmpty(Get(fields, "message"), Get(fields, "signature_msg"), Get(fields, "classification"), action),
             RawLine = rawLine,
-            Disposition = ClassifyDisposition(action, rawLine),
+            Disposition = ClassifyDisposition(fields),
             Fields = fields
         };
     }
@@ -422,27 +425,29 @@ public static partial class SophosLogParser
         return values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? string.Empty;
     }
 
-    private static LogDisposition ClassifyDisposition(string action, string rawLine)
+    private static LogDisposition ClassifyDisposition(IReadOnlyDictionary<string, string> fields)
     {
-        var candidate = $"{action} {rawLine}";
-
-        if (ContainsAny(candidate, "deny", "denied", "block", "blocked", "drop", "dropped", "reject", "rejected", "fail", "failed", "virus", "malware"))
+        // Free-text messages, URLs and rule names are not policy decisions.
+        foreach (var field in DecisionFields)
         {
-            return LogDisposition.Denied;
-        }
-
-        if (ContainsAny(candidate, "allow", "allowed", "success", "successful", "clean", "delivered"))
-        {
-            return LogDisposition.Allowed;
+            var decision = Get(fields, field).Trim().ToLowerInvariant();
+            switch (decision)
+            {
+                case "deny" or "denied" or "block" or "blocked" or "drop" or "dropped"
+                    or "reject" or "rejected" or "reject and notify" or "fail" or "failed" or "failure" or "error"
+                    or "virus" or "malware" or "malicious" or "infected":
+                    return LogDisposition.Denied;
+                case "allow" or "allowed" or "accept" or "accepted" or "permit" or "permitted"
+                    or "pass" or "passed" or "success" or "successful" or "clean" or "delivered"
+                    or "established" or "decrypt" or "decrypted":
+                    return LogDisposition.Allowed;
+            }
         }
 
         return LogDisposition.Neutral;
     }
 
-    private static bool ContainsAny(string value, params string[] needles)
-    {
-        return needles.Any(needle => value.Contains(needle, StringComparison.OrdinalIgnoreCase));
-    }
+    private static readonly string[] DecisionFields = ["action", "status", "log_subtype"];
 
     private static LogEntry BuildFastConntrackEntry(
         string rawLine,
@@ -456,6 +461,14 @@ public static partial class SophosLogParser
             ["log_type"] = logType,
             ["log_component"] = component
         };
+
+        // Policy IDs identify enabled inspections, not their individual outcomes.
+        if (!string.Equals(logType, "Firewall", StringComparison.Ordinal))
+        {
+            fields.Remove("action");
+            fields["status"] = "Unconfirmed";
+            fields["log_subtype"] = "Unconfirmed";
+        }
 
         return BuildEntry(rawLine, "conntrack", fields);
     }

@@ -12,9 +12,9 @@ It is built for firewall troubleshooting when you do not want to deploy or recon
   * Live log view with fast rolling UI window for high-volume traffic
   * Single active log source via dropdown: Firewall, Web filter, IPS, VPN, WAF, Email, System and more
   * Log switching inside the same SSH session
-  * Color-coded rows for allowed and denied entries
-  * Dynamic columns per selected log type
-  * Column picker for additional fields
+  * Color-coded rows based on explicit decisions; ambiguous fast events stay neutral as Unconfirmed
+  * Curated default columns per log source, up to ten populated fields plus Time
+  * Column picker to add/remove fields and restore defaults, with separate selections per log and mode
   * Clickable filter builder with connector, field, operator and value dropdowns
   * Import and export filter presets so teams can standardize investigations
   * One-click incident capture for short recent time windows
@@ -34,7 +34,15 @@ It is built for firewall troubleshooting when you do not want to deploy or recon
   * A firewall account allowed to open Advanced Shell
   * Sophos Advanced Shell with `sqlite3` available
 
-The default source reads the Sophos event log database from `/tmp/eventlogs` or `/var/eventlogs`. This is intentional: Sophos Log Viewer categories are event-log based, while `/log/*.log` files are mostly service/troubleshooting logs.
+Fast mode shows immediate conntrack events and raw file tails. Detailed mode shows enriched Sophos events from `/tmp/eventlogs` or `/var/eventlogs`. Both streams share the SSH session.
+
+Conntrack `fw_action=0` is not sufficient evidence of a drop: it also occurs for traffic to local services such as DNS allowed by the appliance ACL. These events show **Unconfirmed** with a neutral row color unless an explicit decision is present. `fw_action=1` provides an allow indication for the firewall view only; inspection policy IDs do not establish individual IPS, web or TLS verdicts. Structured action/status/subtype values determine coloring; words in URLs, rule names and messages do not override them. No extra firewall queries are required.
+
+Unconfirmed does not mean allowed. Switch to **Detailed mode** for the recorded Sophos decision when available; Fast mode does not retrospectively correlate it. Explicit denies, including DNS denies, remain red. Original raw lines and the numeric firewall action remain available for diagnosis.
+
+Default columns focus on each investigation: addresses, ports and rules for Firewall; URLs/categories for Web; signatures/severity for IPS; application details for Application filter; SNI/reasons for TLS; users/peers for VPN; senders/recipients for Email; and messages/severity for System and Let's Encrypt. Empty fields, duplicate aliases and arbitrary internal metadata do not fill unused default slots. Status and Log Type remain available through **Columns** but are excluded by default. Custom choices survive source/mode switches within the session; **Restore defaults** reapplies the curated selection.
+
+SD-WAN prioritizes gateways, profiles and SLA measurements; Security Heartbeat prioritizes endpoint identity, health and endpoint counters. Defaults adapt to populated fields actually observed in the selected source/mode. Additional fields remain selectable even when initially empty. Field variants follow the [SFOS 22 log reference](https://docs.sophos.com/nsg/sophos-firewall/22.0/syslog/index.html).
 
 * * *
 
@@ -53,6 +61,8 @@ Sophos XGS Live Log Viewer.exe
 ```
 
 ### Build from source
+
+Use the .NET 10 SDK for the `.slnx` solution and the .NET 8 Desktop Runtime for tests. The published executable is self-contained.
 
 ```powershell
 git clone https://github.com/BenjaminIheukumere/Sophos-XGS-Live-Log-Viewer.git
@@ -147,6 +157,7 @@ Use a SIEM, Syslog server or Sophos Central for durable audit storage.
   * No firewall credentials are stored in source code.
   * SSH host keys are pinned after trust-on-first-use.
   * Strict SSH mode disables legacy SSH algorithms by default.
+  * SSH.NET is pinned to [2026.0.0](https://github.com/sshnet/SSH.NET/releases/tag/2026.0.0), including its SSH/SCP security fixes. The app does not use SCP.
   * Compatibility SSH mode should only be used when an older appliance cannot negotiate modern algorithms.
   * Use least-privilege accounts where possible.
   * Run the app from a secured admin workstation, ideally on a dedicated admin network or VPN.

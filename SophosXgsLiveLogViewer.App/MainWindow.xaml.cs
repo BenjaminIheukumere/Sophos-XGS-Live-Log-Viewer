@@ -34,6 +34,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<CpuUsageItem> _cpuUsageItems = [];
     private readonly List<FieldOption> _filterFieldOptions = [];
     private readonly Dictionary<string, HashSet<string>> _availableFieldsByLog = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, HashSet<string>> _populatedFieldsByLog = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _selectedColumnsByLogMode = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _customizedColumnSelections = new(StringComparer.OrdinalIgnoreCase);
     private readonly SshLogStreamService _streamService = new();
@@ -393,6 +394,7 @@ public partial class MainWindow : Window
         _entries.Clear();
         _entryBuffer.Clear();
         _availableFieldsByLog.Clear();
+        _populatedFieldsByLog.Clear();
         _diagnostics.Clear();
         ClearCpuUsage();
         _received = 0;
@@ -588,7 +590,18 @@ public partial class MainWindow : Window
         else
         {
             var defaultColumns = GetDefaultColumnKeys(availableFields);
-            foreach (var field in availableColumns)
+            var resetItem = new MenuItem { Header = "Restore defaults" };
+            resetItem.Click += (_, _) =>
+            {
+                var selectionKey = GetColumnSelectionKey();
+                _customizedColumnSelections.Remove(selectionKey);
+                _selectedColumnsByLogMode.Remove(selectionKey);
+                RebuildColumns();
+                UpdateSelectedFilesText();
+            };
+            menu.Items.Add(resetItem);
+            menu.Items.Add(new Separator());
+            foreach (var field in defaultColumns.Concat(availableColumns).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var item = new MenuItem
                 {
@@ -597,6 +610,7 @@ public partial class MainWindow : Window
                         : ColumnNameFormatter.ToDisplayName(field),
                     ToolTip = field,
                     IsCheckable = true,
+                    StaysOpenOnClick = true,
                     IsChecked = selectedColumns.Contains(field)
                 };
 
@@ -610,7 +624,7 @@ public partial class MainWindow : Window
                     }
                     else
                     {
-                        if (selectedColumns.Count <= 1)
+                        if (availableColumns.Count(selectedColumns.Contains) <= 1)
                         {
                             item.IsChecked = true;
                             SetStatus("At least one column must stay visible.");
@@ -1102,9 +1116,14 @@ public partial class MainWindow : Window
     {
         var availableFields = GetAvailableFieldKeys();
         var availableColumns = GetAvailableColumnKeys(availableFields);
-        return GetSelectedColumnKeys(availableColumns)
+        var selected = GetSelectedColumnKeys(availableColumns);
+        var visible = GetDefaultColumnKeys(availableFields)
+            .Concat(availableColumns)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(selected.Contains)
             .Where(field => availableColumns.Contains(field, StringComparer.OrdinalIgnoreCase))
             .ToList();
+        return visible.Count > 0 ? visible : [TimeColumnKey];
     }
 
     private List<string> GetAvailableFieldKeys()
@@ -1131,6 +1150,7 @@ public partial class MainWindow : Window
     {
         var fields = GetObservedFields(_activeLog.Key);
         fields.Clear();
+        _populatedFieldsByLog.Remove(_activeLog.Key);
 
         foreach (var entry in _entryBuffer)
         {
@@ -1144,13 +1164,22 @@ public partial class MainWindow : Window
     private bool AddObservedFields(string logKey, LogEntry entry)
     {
         var fields = GetObservedFields(logKey);
+        if (!_populatedFieldsByLog.TryGetValue(logKey, out var populated))
+        {
+            populated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _populatedFieldsByLog[logKey] = populated;
+        }
         var changed = false;
 
-        foreach (var key in entry.Fields.Keys)
+        foreach (var (key, value) in entry.Fields)
         {
             if (!string.IsNullOrWhiteSpace(key))
             {
                 changed |= fields.Add(key);
+                if (LogColumnPolicy.HasDisplayValue(value))
+                {
+                    changed |= populated.Add(key);
+                }
             }
         }
 
@@ -1167,8 +1196,10 @@ public partial class MainWindow : Window
 
     private List<string> GetDefaultColumnKeys(IEnumerable<string> availableFields)
     {
+        var populated = _populatedFieldsByLog.GetValueOrDefault(_activeLog.Key);
         return new[] { TimeColumnKey }
-            .Concat(LogColumnPolicy.SelectDefaultFields(_activeLog, availableFields))
+            .Concat(LogColumnPolicy.SelectDefaultFields(_activeLog,
+                availableFields.Where(field => populated?.Contains(field) == true)))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -1191,8 +1222,7 @@ public partial class MainWindow : Window
             }
         }
 
-        fields.RemoveWhere(field => !availableColumns.Contains(field, StringComparer.OrdinalIgnoreCase));
-        if (fields.Count == 0 && availableColumns.Count > 0)
+        if (!hasCustomSelection && fields.Count == 0 && availableColumns.Count > 0)
         {
             fields.Add(availableColumns[0]);
         }
@@ -1210,7 +1240,9 @@ public partial class MainWindow : Window
     {
         return key switch
         {
-            "message" or "url" or "reason" => 260,
+            "message" or "reason" or "signature_msg" => 340,
+            "url" or "subject" => 280,
+            "src_port" or "dst_port" or "protocol" or "severity" or "response_code" => 95,
             "device_name" or "domain" or "fw_rule_name" or "nat_rule_name" => 190,
             "src_ip" or "dst_ip" or "in_display_interface" or "out_display_interface" => 145,
             _ => 115

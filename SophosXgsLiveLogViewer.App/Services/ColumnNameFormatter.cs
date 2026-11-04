@@ -77,7 +77,32 @@ public static partial class ColumnNameFormatter
         ["gateway_name"] = "Gateway Name",
         ["gw_name"] = "Gateway Name",
         ["profile_name"] = "Profile Name",
-        ["hb_status"] = "Heartbeat Status"
+        ["hb_status"] = "Heartbeat Status",
+        ["sni"] = "Server Name (SNI)",
+        ["tlsruleid"] = "TLS Rule ID",
+        ["sdwan_ruleid[0]"] = "SD-WAN Rule ID",
+        ["sdwan_ruleid[1]"] = "SD-WAN Reply Rule ID",
+        ["con_duration"] = "Duration (Seconds)",
+        ["auth_mechanism"] = "Authentication Method",
+        ["dictionary_name"] = "Content Dictionary",
+        ["response_code"] = "HTTP Response Code",
+        ["ipspid"] = "IPS Policy ID",
+        ["idp_policy_id"] = "IPS Policy ID",
+        ["webfltid"] = "Web Policy ID",
+        ["appfltid"] = "Application Filter Policy ID",
+        ["fw_action"] = "Raw Firewall Action",
+        ["sig_id"] = "Signature ID",
+        ["appfilter_policy_id"] = "Application Filter Policy ID",
+        ["ep_name"] = "Endpoint Name",
+        ["ep_ip"] = "Endpoint IP",
+        ["ep_health"] = "Endpoint Health",
+        ["gw_status"] = "Gateway Status",
+        ["sla_status"] = "SLA Status",
+        ["red"] = "Red Endpoints",
+        ["yellow"] = "Yellow Endpoints",
+        ["green"] = "Green Endpoints",
+        ["total"] = "Total Endpoints",
+        ["log_file"] = "Log File"
     };
 
     public static string ToDisplayName(string key)

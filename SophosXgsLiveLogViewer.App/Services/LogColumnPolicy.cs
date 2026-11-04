@@ -6,123 +6,177 @@ public static class LogColumnPolicy
 {
     public const int MaxDefaultFieldColumns = 10;
 
-    private static readonly HashSet<string> DefaultExcludedFields = new(StringComparer.OrdinalIgnoreCase)
+    // Alternatives occupy one default column. All observed fields remain in the picker.
+    private static readonly Dictionary<string, string[]> Alternatives = new(StringComparer.OrdinalIgnoreCase)
     {
-        "log_type",
-        "status"
-    };
-
-    private static readonly HashSet<string> FastModeHiddenFields = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "source"
+        ["src_ip"] = ["source_ip", "sourceip", "srcip", "orig-src"],
+        ["dst_ip"] = ["destination_ip", "dstip", "dest_ip", "orig-dst"],
+        ["src_port"] = ["source_port", "sport", "orig-sport"],
+        ["dst_port"] = ["destination_port", "dport", "orig-dport"],
+        ["protocol"] = ["proto"],
+        ["log_subtype"] = ["log_sub_type", "logsubtype", "subtype"],
+        ["log_component"] = ["logcomponent", "component"],
+        ["user_name"] = ["user", "username"],
+        ["severity"] = ["priority"],
+        ["fw_rule_id"] = ["fwid", "rule_id"],
+        ["fw_rule_name"] = ["rule_name"],
+        ["in_interface"] = ["in_display_interface", "devin"],
+        ["out_interface"] = ["out_display_interface", "devout"],
+        ["bytes_sent"] = ["sent_bytes"],
+        ["bytes_received"] = ["recv_bytes"],
+        ["gateway_name"] = ["gw_name"],
+        ["ips_policy_id"] = ["idp_policy_id", "ipspid"],
+        ["appfilter_policy_id"] = ["appfltid"],
+        ["web_policy_id"] = ["webfltid"],
+        ["url"] = ["website"],
+        ["signature_msg"] = ["signature_name", "message"],
+        ["signature_id"] = ["sig_id"],
+        ["file_name"] = ["filename"],
+        ["file_hash"] = ["sha256", "sha1sum"],
+        ["virus_name"] = ["virus", "malware"],
+        ["con_duration"] = ["duration"],
+        ["rule_id"] = ["tlsruleid"],
+        ["ep_name"] = ["endpoint_name", "Endpoint Name"],
+        ["ep_ip"] = ["endpoint_ip"],
+        ["ep_health"] = ["endpoint_health", "Endpoint Health"],
+        ["hb_status"] = ["hb_health"]
     };
 
     public static IReadOnlyList<string> PreferredFieldOrder { get; } =
-    [
-        "log_type", "log_component", "log_subtype", "status", "message", "reason", "severity",
-        "src_ip", "src_port", "src_country", "dst_ip", "dst_port", "dst_country", "protocol",
-        "in_interface", "in_display_interface", "out_interface", "out_display_interface",
-        "fw_rule_id", "fw_rule_name", "fw_rule_section", "nat_rule_id", "nat_rule_name",
-        "user", "user_name", "user_group", "web_policy_id", "web_policy", "category", "category_type",
-        "url", "domain", "app_name", "app_category", "app_risk", "ips_policy_id", "appfilter_policy_id",
-        "bytes_sent", "bytes_received", "sent_bytes", "recv_bytes", "packets_sent", "packets_received",
-        "con_id", "con_event", "datetime", "tz_offset", "messageid", "device_name"
-    ];
+        LogDefinition.All.SelectMany(DefaultOrderFor)
+            .Concat(["status", "log_type", "log_file"])
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     public static List<string> SelectDefaultFields(LogDefinition activeLog, IEnumerable<string> availableFields)
     {
-        var available = availableFields
-            .Where(field => !string.IsNullOrWhiteSpace(field))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var available = new HashSet<string>(availableFields, StringComparer.OrdinalIgnoreCase);
+        var selected = new List<string>(MaxDefaultFieldColumns);
 
-        if (available.Count == 0)
+        foreach (var field in DefaultOrderFor(activeLog))
         {
-            return [];
+            var candidate = available.Contains(field) ? field
+                : Alternatives.TryGetValue(field, out var aliases) ? aliases.FirstOrDefault(available.Contains)
+                : null;
+            if (candidate is not null && !selected.Contains(candidate, StringComparer.OrdinalIgnoreCase))
+            {
+                selected.Add(candidate);
+                if (selected.Count == MaxDefaultFieldColumns)
+                {
+                    break;
+                }
+            }
         }
 
-        var order = DefaultOrderFor(activeLog)
-            .Concat(PreferredFieldOrder)
-            .Concat(available.OrderBy(field => field, StringComparer.OrdinalIgnoreCase))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        return selected;
+    }
 
-        return order
-            .Where(field => available.Contains(field, StringComparer.OrdinalIgnoreCase))
-            .Where(field => !DefaultExcludedFields.Contains(field))
-            .Take(MaxDefaultFieldColumns)
-            .ToList();
+    public static bool HasDisplayValue(string? value)
+    {
+        return !string.IsNullOrWhiteSpace(value)
+            && !string.Equals(value.Trim(), "-", StringComparison.Ordinal)
+            && !string.Equals(value.Trim(), "N/A", StringComparison.OrdinalIgnoreCase);
     }
 
     public static bool IsFastModeHiddenField(string field)
     {
-        return FastModeHiddenFields.Contains(field);
+        return string.Equals(field, "source", StringComparison.OrdinalIgnoreCase);
     }
 
     public static IReadOnlyList<string> DefaultOrderFor(LogDefinition activeLog)
     {
+        // No padding with arbitrary metadata, duplicate aliases or kernel flags.
+        // Status and Log Type stay picker-only, as requested.
         return activeLog.Key switch
         {
             "firewall" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "dst_port",
-                "protocol", "fw_rule_id", "fw_rule_name", "in_interface", "out_interface"
+                "log_subtype", "src_ip", "src_port", "dst_ip", "dst_port", "protocol",
+                "fw_rule_name", "fw_rule_id", "reason", "message", "in_interface", "out_interface", "log_component"
             ],
-            "web_filter" or "web_content_policy" or "ssl_tls_inspection" =>
+            "web_filter" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "user_name", "dst_ip",
-                "dst_port", "domain", "url", "category"
+                "log_subtype", "src_ip", "user_name", "url", "category", "reason", "dst_ip",
+                "dst_port", "web_policy", "web_policy_id", "domain", "message", "fw_rule_id"
+            ],
+            "web_content_policy" =>
+            [
+                "log_subtype", "src_ip", "user_name", "url", "dictionary_name", "category",
+                "reason", "message", "dst_ip", "web_policy_id", "dst_port"
+            ],
+            "ssl_tls_inspection" =>
+            [
+                "log_subtype", "src_ip", "dst_ip", "dst_port", "sni", "reason", "message",
+                "rule_name", "rule_id", "tls_version", "cipher_suite", "user_name", "profile_name"
             ],
             "web_server_protection" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "dst_port",
-                "protocol", "domain", "url", "message"
+                "log_subtype", "src_ip", "server", "method", "url", "response_code", "reason",
+                "message", "fw_rule_id", "user_name", "dst_ip", "local_ip", "dst_port", "protocol"
             ],
-            "ips" or "application_filter" =>
+            "ips" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "dst_port",
-                "protocol", "app_name", "signature_msg", "message"
+                "log_subtype", "severity", "signature_msg", "signature_id", "src_ip", "dst_ip",
+                "dst_port", "protocol", "ips_policy_id", "message", "classification", "fw_rule_id", "src_port"
+            ],
+            "application_filter" =>
+            [
+                "log_subtype", "src_ip", "user_name", "app_name", "app_category", "app_risk",
+                "dst_ip", "dst_port", "appfilter_policy_id", "reason", "message", "fw_rule_id", "protocol"
             ],
             "vpn" =>
             [
-                "log_component", "log_subtype", "status", "user_name", "src_ip", "dst_ip",
-                "protocol", "message", "reason", "device_name"
+                "log_subtype", "log_component", "user_name", "src_ip", "dst_ip", "message",
+                "reason", "con_duration", "bytes_sent", "bytes_received", "protocol", "severity"
             ],
-            "admin" or "authentication" =>
+            "admin" =>
             [
-                "log_component", "log_subtype", "status", "user_name", "src_ip", "dst_ip",
-                "message", "reason", "device_name", "priority"
+                "log_subtype", "user_name", "src_ip", "log_component", "message", "reason", "severity", "in_interface"
+            ],
+            "authentication" =>
+            [
+                "log_subtype", "user_name", "src_ip", "log_component", "auth_mechanism",
+                "user_group", "reason", "message", "severity", "in_interface"
             ],
             "email" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "sender",
-                "recipient", "subject", "message", "reason"
+                "log_subtype", "sender", "recipient", "subject", "src_ip", "dst_ip",
+                "reason", "message", "severity", "log_component", "dst_port"
             ],
             "lets_encrypt" =>
             [
-                "log_component", "log_subtype", "status", "domain", "message", "reason",
-                "device_name", "log_file", "severity", "priority"
+                "domain", "log_subtype", "severity", "message", "reason", "log_component", "log_file"
             ],
-            "malware" or "zero_day_protection" or "active_threat_response" =>
+            "malware" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "user_name",
-                "file_name", "url", "message", "reason"
+                "log_subtype", "severity", "virus_name", "file_name", "src_ip", "user_name",
+                "url", "dst_ip", "message", "reason", "log_component"
+            ],
+            "zero_day_protection" =>
+            [
+                "log_subtype", "severity", "file_name", "file_hash", "src_ip", "user_name",
+                "url", "dst_ip", "reason", "message", "log_component"
+            ],
+            "active_threat_response" =>
+            [
+                "log_subtype", "severity", "src_ip", "dst_ip", "dst_port", "protocol",
+                "threat_name", "url", "reason", "message", "log_component"
             ],
             "sd_wan" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "dst_port",
-                "protocol", "gw_name", "profile_name", "message"
+                "log_subtype", "gateway_name", "profile_name", "gw_status", "sla_status", "latency",
+                "jitter", "packet_loss", "probe_target", "message", "reason", "src_ip", "dst_ip",
+                "dst_port", "sdwan_ruleid[0]", "out_interface", "protocol", "fw_rule_id"
             ],
-            "system" or "security_heartbeat" =>
+            "system" =>
             [
-                "log_component", "log_subtype", "status", "device_name", "src_ip", "dst_ip",
-                "user_name", "message", "reason", "priority"
+                "severity", "log_component", "log_subtype", "message", "reason", "interface", "in_interface", "src_ip", "user_name"
             ],
-            _ =>
+            "security_heartbeat" =>
             [
-                "log_component", "log_subtype", "status", "src_ip", "dst_ip", "dst_port",
-                "protocol", "user_name", "message", "reason"
-            ]
+                "ep_name", "ep_ip", "ep_health", "hb_status", "red", "yellow", "green", "total",
+                "message", "log_subtype", "severity", "src_ip", "dst_ip", "reason", "log_component"
+            ],
+            _ => ["log_subtype", "severity", "log_component", "src_ip", "dst_ip", "message", "reason"]
         };
     }
 }

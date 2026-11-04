@@ -12,6 +12,12 @@ public sealed class ColumnNameFormatterTests
     [InlineData("fw_rule_name", "Firewall Rule Name")]
     [InlineData("nat_rule_id", "NAT Rule ID")]
     [InlineData("url", "URL")]
+    [InlineData("ep_ip", "Endpoint IP")]
+    [InlineData("sla_status", "SLA Status")]
+    [InlineData("sig_id", "Signature ID")]
+    [InlineData("ipspid", "IPS Policy ID")]
+    [InlineData("sni", "Server Name (SNI)")]
+    [InlineData("sdwan_ruleid[0]", "SD-WAN Rule ID")]
     public void ToDisplayName_NormalizesKnownSophosFields(string key, string expected)
     {
         Assert.Equal(expected, ColumnNameFormatter.ToDisplayName(key));

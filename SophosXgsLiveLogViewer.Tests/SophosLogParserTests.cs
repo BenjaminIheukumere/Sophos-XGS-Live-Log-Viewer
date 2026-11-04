@@ -5,6 +5,94 @@ namespace SophosXgsLiveLogViewer.Tests;
 
 public sealed class SophosLogParserTests
 {
+    [Theory]
+    [InlineData("udp", "53", "0")]
+    [InlineData("tcp", "53", "0")]
+    [InlineData("udp", "123", "0")]
+    [InlineData("tcp", "443", "5")]
+    public void Conntrack_ZeroActionDoesNotProveDenial(string protocol, string port, string rule)
+    {
+        var raw = $"[NEW] proto={protocol} orig-src=192.0.2.10 orig-dst=192.0.2.1 orig-dport={port} fwid={rule} policytype=0 fw_action=0";
+        Assert.True(SophosLogParser.TryParseConntrack(raw, out var entry));
+        Assert.NotNull(entry);
+        Assert.Equal(LogDisposition.Neutral, entry.Disposition);
+        Assert.Equal("Unconfirmed", entry.Status);
+        Assert.Equal("Unconfirmed", entry.Subtype);
+        Assert.Equal("0", entry.Fields["fw_action"]);
+        Assert.Equal(raw, entry.RawLine);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("fw_action=9")]
+    public void Conntrack_MissingOrUnknownActionIsUnconfirmed(string action)
+    {
+        Assert.True(SophosLogParser.TryParseConntrack($"[NEW] orig-src=192.0.2.10 orig-dst=192.0.2.1 {action}", out var entry));
+        Assert.Equal(LogDisposition.Neutral, entry!.Disposition);
+        Assert.Equal("Unconfirmed", entry.Subtype);
+    }
+
+    [Theory]
+    [InlineData("Allow", LogDisposition.Allowed)]
+    [InlineData("Deny", LogDisposition.Denied)]
+    public void Conntrack_ExplicitStatusTakesPrecedenceOverNumericAction(string status, LogDisposition expected)
+    {
+        Assert.True(SophosLogParser.TryParseConntrack(
+            $"[NEW] orig-src=192.0.2.10 orig-dst=192.0.2.1 orig-dport=53 fw_action=0 status={status}", out var entry));
+        Assert.Equal(expected, entry!.Disposition);
+        Assert.Equal(status, entry.Status);
+    }
+
+    [Theory]
+    [InlineData("action=Allow status=Deny", LogDisposition.Allowed)]
+    [InlineData("action=Drop status=Successful", LogDisposition.Denied)]
+    [InlineData("status=Allowed log_subtype=Denied", LogDisposition.Allowed)]
+    [InlineData("status=Information log_subtype=Denied", LogDisposition.Denied)]
+    [InlineData("log_subtype=Denied", LogDisposition.Denied)]
+    [InlineData("log_subtype=Allowed", LogDisposition.Allowed)]
+    [InlineData("log_subtype=\"Reject and notify\"", LogDisposition.Denied)]
+    [InlineData("log_subtype=\"Do not decrypt\"", LogDisposition.Neutral)]
+    [InlineData("status=Unconfirmed", LogDisposition.Neutral)]
+    [InlineData("status=NotAllowed", LogDisposition.Neutral)]
+    public void Parse_UsesExactStructuredDecisionFields(string decision, LogDisposition expected)
+    {
+        var entry = SophosLogParser.Parse($"log_type=Firewall dst_port=53 {decision}", "eventdb");
+        Assert.Equal(expected, entry.Disposition);
+    }
+
+    [Theory]
+    [InlineData("status=Allow", LogDisposition.Allowed)]
+    [InlineData("status=Deny", LogDisposition.Denied)]
+    [InlineData("", LogDisposition.Neutral)]
+    public void Parse_FreeTextCannotDetermineVerdict(string status, LogDisposition expected)
+    {
+        var entry = SophosLogParser.Parse(
+            $"log_type=Firewall {status} fw_rule_name=\"Block malware bypass\" url=\"https://example.test/failed\" message=\"Allowed after failed lookup; drop counter=0\"", "eventdb");
+        Assert.Equal(expected, entry.Disposition);
+    }
+
+    [Fact]
+    public void EventDb_RealDnsDenyRemainsDenied()
+    {
+        Assert.True(SophosLogParser.TryParseDatabaseRow(
+            ["log_type", "log_component", "log_subtype", "dst_port"],
+            ["Firewall", "Appliance Access", "Denied", "53"], out var entry));
+        Assert.Equal(LogDisposition.Denied, entry!.Disposition);
+    }
+
+    [Fact]
+    public void Conntrack_PolicyPresenceDoesNotProveInspectionOutcome()
+    {
+        var entries = SophosLogParser.ParseConntrackFastEvents(
+            "[NEW] orig-src=192.0.2.10 orig-dst=192.0.2.1 fw_action=1 fwid=5 webfltid=4 appfltid=1 ips=5 tlsruleid=3");
+        Assert.Equal(LogDisposition.Allowed, entries.Single(e => e.LogType == "Firewall").Disposition);
+        Assert.All(entries.Where(e => e.LogType != "Firewall"), entry =>
+        {
+            Assert.Equal(LogDisposition.Neutral, entry.Disposition);
+            Assert.Equal("Unconfirmed", entry.Subtype);
+        });
+    }
+
     [Fact]
     public void Parse_NormalizesCommonFirewallFields()
     {
