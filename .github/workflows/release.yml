@@ -49,6 +49,7 @@ jobs:
             -Force
 
       - name: Create release
+        id: release_draft
         uses: softprops/action-gh-release@v2
         with:
           draft: true
@@ -60,17 +61,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_ID: ${{ steps.release_draft.outputs.id }}
         run: |
           $ErrorActionPreference = 'Stop'
           $name = "Sophos-XGS-Live-Log-Viewer-$env:RELEASE_TAG-win-x64.exe"
           $local = Get-Item -LiteralPath (Join-Path dist $name)
           $hash = (Get-FileHash -LiteralPath $local.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG"
+          if ($env:RELEASE_ID -notmatch '^\d+$') { throw 'Missing draft release ID.' }
+          $json = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
           if ($LASTEXITCODE -ne 0) { throw 'Cannot verify draft release.' }
           $release = $json | ConvertFrom-Json
           $assets = @($release.assets | Where-Object name -eq $name)
           if ($assets.Count -ne 1 -or $assets[0].size -ne $local.Length -or $assets[0].digest -ne "sha256:$hash") {
             throw 'Release EXE size or SHA-256 mismatch. Release remains a draft.'
           }
-          gh release edit $env:RELEASE_TAG --draft=false --latest
+          gh api --method PATCH "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID" -F draft=false -f make_latest=true | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Release publication failed.' }

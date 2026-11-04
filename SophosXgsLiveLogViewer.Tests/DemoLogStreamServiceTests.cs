@@ -10,7 +10,8 @@ public sealed class DemoLogStreamServiceTests
     {
         var service = new DemoLogStreamService();
         var entries = new List<LogEntry>();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        // Completion is driven by eight entries, with headroom for cold CI/JIT startup.
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         try
         {
