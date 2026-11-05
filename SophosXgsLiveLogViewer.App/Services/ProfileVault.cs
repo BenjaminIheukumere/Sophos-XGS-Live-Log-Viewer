@@ -46,25 +46,29 @@ public sealed class ProfileVault : IDisposable
 
     public static bool Exists => File.Exists(DefaultPath);
 
-    public static ProfileVault CreateNew(string masterPassword)
+    public static ProfileVault CreateNew(string masterPassword) => CreateNew(masterPassword, DefaultPath);
+
+    internal static ProfileVault CreateNew(string masterPassword, string path)
     {
         ValidateMasterPassword(masterPassword);
 
         var salt = RandomNumberGenerator.GetBytes(SaltSize);
         var key = DeriveKey(masterPassword, salt);
-        var vault = new ProfileVault(DefaultPath, key, salt, []);
+        var vault = new ProfileVault(path, key, salt, []);
         vault.Save();
         return vault;
     }
 
-    public static ProfileVault Unlock(string masterPassword)
+    public static ProfileVault Unlock(string masterPassword) => Unlock(masterPassword, DefaultPath);
+
+    internal static ProfileVault Unlock(string masterPassword, string path)
     {
-        if (!File.Exists(DefaultPath))
+        if (!File.Exists(path))
         {
-            throw new FileNotFoundException("Vault wurde noch nicht erstellt.", DefaultPath);
+            throw new FileNotFoundException("Vault wurde noch nicht erstellt.", path);
         }
 
-        var envelope = JsonSerializer.Deserialize<VaultEnvelope>(File.ReadAllText(DefaultPath), JsonOptions)
+        var envelope = JsonSerializer.Deserialize<VaultEnvelope>(File.ReadAllText(path), JsonOptions)
             ?? throw new InvalidDataException("Vault-Datei ist leer oder unlesbar.");
 
         if (envelope.Version != CurrentVersion)
@@ -81,7 +85,7 @@ public sealed class ProfileVault : IDisposable
             var payload = Decrypt<VaultPayload>(key, envelope.Nonce, envelope.Tag, envelope.Ciphertext)
                 ?? new VaultPayload();
 
-            return new ProfileVault(DefaultPath, key, salt, payload.Profiles ?? []);
+            return new ProfileVault(path, key, salt, payload.Profiles ?? []);
         }
         catch (CryptographicException ex)
         {

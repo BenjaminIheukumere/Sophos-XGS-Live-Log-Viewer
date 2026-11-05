@@ -14,13 +14,15 @@ public sealed class FirewallProfile
 
     public string Password { get; set; } = string.Empty;
 
+    public SshAuthenticationMode AuthenticationMode { get; set; } = SshAuthenticationMode.Password;
+
+    public string PrivateKeyData { get; set; } = string.Empty;
+
+    public string PrivateKeyPassphrase { get; set; } = string.Empty;
+
     public string? ExpectedHostKeySha256 { get; set; }
 
     public SshSecurityMode SshSecurityMode { get; set; } = SshSecurityMode.Strict;
-
-    public bool UseSophosAdvancedShell { get; set; } = true;
-
-    public LogSourceMode SourceMode { get; set; } = LogSourceMode.SophosEventDatabase;
 
     public List<string> SelectedLogKeys { get; set; } = ["firewall"];
 
@@ -36,10 +38,11 @@ public sealed class FirewallProfile
             Port = Port,
             Username = Username,
             Password = Password,
+            AuthenticationMode = AuthenticationMode,
+            PrivateKeyData = PrivateKeyData,
+            PrivateKeyPassphrase = PrivateKeyPassphrase,
             ExpectedHostKeySha256 = ExpectedHostKeySha256,
             SshSecurityMode = SshSecurityMode,
-            UseSophosAdvancedShell = UseSophosAdvancedShell,
-            SourceMode = SourceMode,
             SelectedLogKeys = [.. SelectedLogKeys],
             ExtraLogFiles = ExtraLogFiles
         };

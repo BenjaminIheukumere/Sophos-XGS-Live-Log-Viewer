@@ -76,9 +76,9 @@
                               Width="280"
                               DisplayMemberPath="Name"
                               SelectionChanged="ProfileCombo_SelectionChanged" />
-                    <Button Content="+" ToolTip="Add profile" Click="AddProfile_Click" />
-                    <Button Content="Edit" Click="EditProfile_Click" />
-                    <Button Content="Del" Click="DeleteProfile_Click" />
+                    <Button Content="+" ToolTip="Add profile" Click="AddProfile_Click" IsEnabled="{Binding IsEnabled, ElementName=ProfileCombo}" />
+                    <Button Content="Edit" Click="EditProfile_Click" IsEnabled="{Binding IsEnabled, ElementName=ProfileCombo}" />
+                    <Button Content="Del" Click="DeleteProfile_Click" IsEnabled="{Binding IsEnabled, ElementName=ProfileCombo}" />
                 </StackPanel>
 
             </DockPanel>

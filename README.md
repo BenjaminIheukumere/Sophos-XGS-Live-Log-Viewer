@@ -9,6 +9,7 @@ It is built for firewall troubleshooting when you do not want to deploy or recon
 ## Features
 
   * On-demand SSH connection to Sophos XGS / Sophos Firewall appliances
+  * Password or SSH private-key authentication, including passphrase-protected keys
   * Live log view with fast rolling UI window for high-volume traffic
   * Single active log source via dropdown: Firewall, Web filter, IPS, VPN, WAF, Email, System and more
   * Log switching inside the same SSH session
@@ -66,15 +67,18 @@ Sophos XGS Live Log Viewer.exe
 
 ### Build from source
 
-Use the .NET 10 SDK for the `.slnx` solution and the .NET 8 Desktop Runtime for tests. The published executable is self-contained.
+Use the .NET 10 SDK for the `.slnx` solution and the .NET 8 Desktop Runtime for tests. The full test suite also uses Python 3.13 and Paramiko for a loopback-only SSH server. These are test dependencies only; the published executable is self-contained and needs neither Python nor an SSH client installation.
 
 ```powershell
 git clone https://github.com/BenjaminIheukumere/Sophos-XGS-Live-Log-Viewer.git
 cd Sophos-XGS-Live-Log-Viewer
 dotnet restore
+python -m pip install paramiko==5.0.0
 dotnet test
 dotnet publish .\SophosXgsLiveLogViewer.App\SophosXgsLiveLogViewer.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=false
 ```
+
+The SSH integration test generates disposable keys in memory, verifies password and encrypted/unencrypted key logins, checks host-key rotation before credentials are sent, and exercises shell startup with and without a welcome banner. It binds only to `127.0.0.1` and never accesses a real firewall or profile vault. For unit/UI tests without Python, use `dotnet test --filter "Category!=SshIntegration"`.
 
 * * *
 
@@ -82,7 +86,7 @@ dotnet publish .\SophosXgsLiveLogViewer.App\SophosXgsLiveLogViewer.App.csproj -c
 
   1. Start the app.
   2. Create or unlock the local profile vault with a master password.
-  3. Add a firewall profile with host, SSH port, username and password.
+  3. Add a firewall profile with host, SSH port and username. Choose **Password** or **SSH private key**. For key authentication, import the **private** key and enter its passphrase when encrypted; install the matching public key on the firewall separately.
   4. Connect to the firewall.
   5. Select one live log source from the dropdown.
   6. Add filters through the dropdown-based filter builder if needed.
@@ -96,6 +100,14 @@ Profiles are stored locally in:
 ```
 
 The vault payload is encrypted with AES-GCM. The key is derived from the startup master password using PBKDF2-SHA256.
+
+Imported private-key contents and their passphrases are stored inside this encrypted vault, not as plaintext files or references to the original key path. The original file is not changed. While the vault is unlocked, credentials are available in the app's memory. Saving a profile keeps only the credentials for the selected authentication method; key mode never silently falls back to a password.
+
+SSH keys use the formats supported by [SSH.NET](https://github.com/sshnet/SSH.NET/blob/2026.0.0/src/Renci.SshNet/PrivateKeyFile.cs), including OpenSSH, PEM/PKCS#8 and PuTTY. RSA, ECDSA and Ed25519 are supported by the client; the firewall must also support and authorize the chosen key. Strict mode requires RSA keys of at least 2048 bits and does not use SHA-1 RSA signatures.
+
+Host-key handling uses automatic **trust on first use**: the first key is saved to the vault before authentication, without a dialog. Make the initial connection over a trusted admin network or VPN. Later changes block authentication and show both fingerprints; **Cancel connection** is the default. Only **Accept new key** saves the replacement and reconnects. Verify changes independently before accepting. If the key cannot be saved, the connection stays blocked. Editing the host or port does not silently discard a previously trusted key.
+
+Advanced Shell menu navigation and the `SophosEventDatabase` source are automatic. The **Fast / Detailed** switch in the main window still selects immediate streams or enriched Event DB records within the same session. Old password profiles remain compatible; obsolete source and menu-navigation flags are ignored. Demo remains available through its own button.
 
 On startup the app quietly checks the public GitHub Releases endpoint. If a newer version exists, it asks before downloading it. When confirmed, the app shows download progress, closes itself, replaces the local executable and starts the updated version.
 
@@ -163,6 +175,7 @@ Use a SIEM, Syslog server or Sophos Central for durable audit storage.
 
   * No firewall credentials are stored in source code.
   * SSH host keys are pinned after trust-on-first-use.
+  * Host-key changes and rejected credentials stop automatic retries until the user intervenes. Ordinary transport interruptions still reconnect in the background.
   * Strict SSH mode disables legacy SSH algorithms by default.
   * SSH.NET is pinned to [2026.0.0](https://github.com/sshnet/SSH.NET/releases/tag/2026.0.0), including its SSH/SCP security fixes. The app does not use SCP.
   * Compatibility SSH mode should only be used when an older appliance cannot negotiate modern algorithms.

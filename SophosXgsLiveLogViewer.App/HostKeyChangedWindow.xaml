@@ -1,0 +1,23 @@
+<Window x:Class="SophosXgsLiveLogViewer.App.HostKeyChangedWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SSH host key changed" Width="640" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Icon="Assets/AppIcon.ico" Background="{StaticResource AppSurfaceBrush}">
+    <StackPanel Margin="24">
+        <TextBlock Text="SSH host key changed" FontSize="22" FontWeight="SemiBold" Foreground="#FF6B7A" Margin="0,0,0,14" />
+        <TextBlock x:Name="EndpointText" TextWrapping="Wrap" Margin="0,0,0,12" />
+        <TextBlock Text="This may indicate a replaced firewall, a configuration change, or an interception attempt. Verify the new fingerprint with a trusted administrator before accepting it. No login credentials have been sent on this connection."
+                   TextWrapping="Wrap" Margin="0,0,0,18" />
+        <TextBlock Text="Previously trusted" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,5" />
+        <TextBox x:Name="PreviousKeyText" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas"
+                 HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,14" />
+        <TextBlock Text="Received now" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,5" />
+        <TextBox x:Name="NewKeyText" IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas"
+                 HorizontalScrollBarVisibility="Disabled" Margin="0,0,0,20" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="Cancel connection" IsCancel="True" IsDefault="True" Click="Reject_Click" />
+            <Button Content="Accept new key" Click="Accept_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>

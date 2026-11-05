@@ -22,6 +22,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Fixtures\ssh_loopback_server.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\SophosXgsLiveLogViewer.App\SophosXgsLiveLogViewer.App.csproj" />
   </ItemGroup>
 

@@ -77,6 +77,7 @@ public sealed class MainWindowColumnTests
                 Assert.Single(Keys(grid));
                 Assert.Single(picker.Items.OfType<MenuItem>(), item => item.IsChecked);
                 VerifyFlowUpdates(window, grid);
+                VerifyProfileEditorAndHostKeyDialog();
             }
             catch (Exception ex)
             {
@@ -103,6 +104,78 @@ public sealed class MainWindowColumnTests
     }
 
     private static string[] Keys(DataGrid grid) => grid.Columns.Select(column => column.SortMemberPath).ToArray();
+
+    private static void VerifyProfileEditorAndHostKeyDialog()
+    {
+        var profile = SshAuthenticationTests.KeyProfile(ec: true, encrypted: true);
+        profile.ExpectedHostKeySha256 = SshHostKeyTrustTests.Fingerprint();
+        profile.Password = "inactive test password";
+        var editor = new ProfileEditorWindow(profile);
+        try
+        {
+            var auth = (ComboBox)editor.FindName("AuthenticationModeBox");
+            Assert.Equal("SSH private key", auth.SelectedItem);
+            Assert.Equal(Visibility.Visible, ((Grid)editor.FindName("KeyPanel")).Visibility);
+            Assert.Equal(Visibility.Collapsed, ((PasswordBox)editor.FindName("PasswordBox")).Visibility);
+            Assert.Null(editor.FindName("HostKeyBox"));
+            Assert.Null(editor.FindName("AdvancedShellBox"));
+            Assert.Null(editor.FindName("SourceModeBox"));
+            Assert.True(((Button)editor.FindName("SaveButton")).IsDefault);
+            var saved = editor.ReadProfile();
+            Assert.Empty(saved.Password);
+            Assert.Equal(profile.PrivateKeyData, saved.PrivateKeyData);
+            Assert.Equal(profile.PrivateKeyPassphrase, saved.PrivateKeyPassphrase);
+            Assert.Equal(profile.ExpectedHostKeySha256, saved.ExpectedHostKeySha256);
+            using (var authentication = SshAuthentication.Create(saved)) { }
+            RenderReview(editor, "profile-private-key.png", 580, 610);
+            auth.SelectedIndex = 0;
+            Assert.Equal(Visibility.Collapsed, ((Grid)editor.FindName("KeyPanel")).Visibility);
+            Assert.Equal(Visibility.Visible, ((PasswordBox)editor.FindName("PasswordBox")).Visibility);
+            saved = editor.ReadProfile();
+            Assert.Empty(saved.PrivateKeyData);
+            Assert.Empty(saved.PrivateKeyPassphrase);
+            Assert.Equal(profile.Password, saved.Password);
+            Assert.NotEmpty(profile.PrivateKeyData);
+            RenderReview(editor, "profile-password.png", 580, 610);
+        }
+        finally { editor.Close(); }
+
+        var warning = new HostKeyChangedWindow(profile,
+            new SshHostKeyChangedException(profile.ExpectedHostKeySha256, SshHostKeyTrustTests.Fingerprint()));
+        try
+        {
+            Assert.Equal(profile.ExpectedHostKeySha256, ((TextBox)warning.FindName("PreviousKeyText")).Text);
+            var buttons = ((StackPanel)warning.Content).Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+            Assert.True(buttons[0].IsDefault);
+            Assert.True(buttons[0].IsCancel);
+            Assert.False(buttons[1].IsDefault);
+            RenderReview(warning, "host-key-change.png", 640, 400);
+        }
+        finally { warning.Close(); }
+    }
+
+    private static void RenderReview(Window window, string filename, int width, int height)
+    {
+        var folder = Environment.GetEnvironmentVariable("SXLV_UI_REVIEW_DIR");
+        if (string.IsNullOrEmpty(folder)) return;
+        var content = (FrameworkElement)window.Content;
+        content.Measure(new Size(width, height));
+        content.Arrange(new Rect(0, 0, width, height));
+        content.UpdateLayout();
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (var drawing = visual.RenderOpen())
+        {
+            drawing.DrawRectangle(window.Background, null, new Rect(0, 0, width, height));
+            drawing.DrawRectangle(new System.Windows.Media.VisualBrush(content), null, new Rect(0, 0, width, height));
+        }
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory(folder);
+        using var stream = File.Create(Path.Combine(folder, filename));
+        encoder.Save(stream);
+    }
 
     private static void VerifyFlowUpdates(MainWindow window, DataGrid grid)
     {

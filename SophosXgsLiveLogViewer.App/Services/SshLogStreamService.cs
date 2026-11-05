@@ -33,7 +33,7 @@ public sealed partial class SshLogStreamService : IDisposable
         Action<LogEntry> onEntry,
         Action<string> onStatus,
         Action<string> onDiagnostic,
-        Func<string, bool> trustUnknownHostKey,
+        Action<string> verifyHostKey,
         CancellationToken cancellationToken,
         Action<ApplianceCpuUsage>? onCpuUsage = null)
     {
@@ -52,7 +52,8 @@ public sealed partial class SshLogStreamService : IDisposable
         }
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var connectionInfo = CreateConnectionInfo(profile);
+        using var authentication = await Task.Run(() => SshAuthentication.Create(profile), cancellationToken).ConfigureAwait(false);
+        var connectionInfo = authentication.ConnectionInfo;
 
         using var client = new SshClient(connectionInfo);
         ShellStream? shell = null;
@@ -71,19 +72,34 @@ public sealed partial class SshLogStreamService : IDisposable
                 linkedCts.Cancel();
             };
 
+            Exception? hostKeyError = null;
             client.HostKeyReceived += (_, args) =>
             {
-                var fingerprint = BuildSha256Fingerprint(args.HostKey);
-
-                args.CanTrust = string.IsNullOrWhiteSpace(profile.ExpectedHostKeySha256)
-                    ? trustUnknownHostKey(fingerprint)
-                    : string.Equals(profile.ExpectedHostKeySha256.Trim(), fingerprint, StringComparison.OrdinalIgnoreCase);
+                args.CanTrust = false;
+                try
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    verifyHostKey(BuildSha256Fingerprint(args.HostKey));
+                    args.CanTrust = true;
+                }
+                catch (Exception ex)
+                {
+                    hostKeyError = ex;
+                }
             };
 
             onStatus($"Connecting to {profile.Host}:{profile.Port} ...");
-            onDiagnostic($"SSH target: {profile.Host}:{profile.Port}, source mode: {profile.SourceMode}");
+            onDiagnostic($"SSH target: {profile.Host}:{profile.Port}, source mode: SophosEventDatabase");
             onDiagnostic(SshAlgorithmPolicy.Describe(profile.SshSecurityMode));
-            await Task.Run(client.Connect, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await Task.Run(client.Connect, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (hostKeyError is not null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                throw hostKeyError;
+            }
             onDiagnostic(
                 "SSH negotiated: "
                 + $"KEX={connectionInfo.CurrentKeyExchangeAlgorithm}, "
@@ -104,19 +120,9 @@ public sealed partial class SshLogStreamService : IDisposable
 
                 shell.DataReceived += (_, args) => ProcessData(args.Data, filter, onEntry, onStatus, onDiagnostic, onCpuUsage);
 
-                if (profile.UseSophosAdvancedShell)
-                {
-                    await SendSophosAdvancedShellBootstrapAsync(shell, cancellationToken).ConfigureAwait(false);
-                }
-
-                var command = profile.SourceMode == LogSourceMode.SophosTroubleshootingFiles
-                    ? BuildTroubleshootingTailCommand(profile, selectedLogs)
-                    : BuildEventDbCommand(profile);
-
-                shell.WriteLine(command);
-                onStatus(profile.SourceMode == LogSourceMode.SophosTroubleshootingFiles
-                    ? $"Live: troubleshooting files, {selectedLogs.Count} log group(s)"
-                    : $"Live: fast streams + Sophos event DB, initial {InitialEventRows} rows");
+                await SendSophosAdvancedShellBootstrapAsync(shell, cancellationToken).ConfigureAwait(false);
+                shell.WriteLine(BuildEventDbCommand(profile));
+                onStatus($"Live: fast streams + Sophos event DB, initial {InitialEventRows} rows");
 
                 while (!linkedCts.IsCancellationRequested && client.IsConnected)
                 {
@@ -232,43 +238,6 @@ public sealed partial class SshLogStreamService : IDisposable
         _ = StopAsync(TimeSpan.FromSeconds(1));
     }
 
-    private static void ValidateProfile(FirewallProfile profile)
-    {
-        if (string.IsNullOrWhiteSpace(profile.Host))
-        {
-            throw new InvalidOperationException("Host/IP fehlt.");
-        }
-
-        if (profile.Port is < 1 or > 65535)
-        {
-            throw new InvalidOperationException("SSH-Port ist ungültig.");
-        }
-
-        if (string.IsNullOrWhiteSpace(profile.Username))
-        {
-            throw new InvalidOperationException("Username fehlt.");
-        }
-
-        if (string.IsNullOrEmpty(profile.Password))
-        {
-            throw new InvalidOperationException("Passwort fehlt.");
-        }
-    }
-
-    public static PasswordConnectionInfo CreateConnectionInfo(FirewallProfile profile)
-    {
-        ValidateProfile(profile);
-
-        var connectionInfo = new PasswordConnectionInfo(profile.Host, profile.Port, profile.Username, profile.Password)
-        {
-            Timeout = TimeSpan.FromSeconds(10),
-            RetryAttempts = 1
-        };
-
-        SshAlgorithmPolicy.Apply(connectionInfo, profile.SshSecurityMode);
-        return connectionInfo;
-    }
-
     private static string BuildEventDbCommand(FirewallProfile profile)
     {
         return $$"""
@@ -381,27 +350,6 @@ SXLV_START_FAST_FIREWALL_STREAM() {
 }
 trap 'rm -f "$SXLV_CPU_PREV" "$SXLV_CPU_CUR"; [ -n "$SXLV_CPU_PID" ] && kill "$SXLV_CPU_PID" 2>/dev/null; for SXLV_PID in $SXLV_BG_PIDS; do kill "$SXLV_PID" 2>/dev/null; done' EXIT INT TERM
 """;
-    }
-
-    private static string BuildTroubleshootingTailCommand(FirewallProfile profile, IReadOnlyCollection<LogDefinition> selectedLogs)
-    {
-        var files = selectedLogs
-            .SelectMany(log => log.TroubleshootingFiles)
-            .Concat(ParseExtraFiles(profile.ExtraLogFiles))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        foreach (var file in files)
-        {
-            ValidateLogPath(file);
-        }
-
-        var escapedFiles = files.Select(file => "'" + file.Replace("'", "'\\''", StringComparison.Ordinal) + "'");
-        return BuildCpuShellPrelude() + """
-
-( while true; do SXLV_EMIT_CPU; SXLV_EMIT_HEALTH; sleep 1; done ) &
-SXLV_CPU_PID=$!
-""" + "tail -f -n 50 " + string.Join(' ', escapedFiles);
     }
 
     private static IEnumerable<string> ParseExtraFiles(string extraLogFiles)

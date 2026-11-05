@@ -16,7 +16,8 @@ public sealed class SshAlgorithmPolicyTests
             SshSecurityMode = SshSecurityMode.Strict
         };
 
-        var connectionInfo = SshLogStreamService.CreateConnectionInfo(profile);
+        using var authentication = SshAuthentication.Create(profile);
+        var connectionInfo = authentication.ConnectionInfo;
 
         Assert.False(connectionInfo.KeyExchangeAlgorithms.ContainsKey("diffie-hellman-group1-sha1"));
         Assert.False(connectionInfo.KeyExchangeAlgorithms.ContainsKey("diffie-hellman-group14-sha1"));
@@ -37,7 +38,8 @@ public sealed class SshAlgorithmPolicyTests
             SshSecurityMode = SshSecurityMode.Compatibility
         };
 
-        var connectionInfo = SshLogStreamService.CreateConnectionInfo(profile);
+        using var authentication = SshAuthentication.Create(profile);
+        var connectionInfo = authentication.ConnectionInfo;
 
         Assert.True(connectionInfo.KeyExchangeAlgorithms.ContainsKey("diffie-hellman-group1-sha1"));
         Assert.True(connectionInfo.Encryptions.ContainsKey("3des-cbc"));

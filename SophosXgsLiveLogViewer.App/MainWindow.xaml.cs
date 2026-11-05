@@ -11,6 +11,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Renci.SshNet.Common;
 using SophosXgsLiveLogViewer.App.Models;
 using SophosXgsLiveLogViewer.App.Services;
 using SophosXgsLiveLogViewer.App.ViewModels;
@@ -53,6 +54,7 @@ public partial class MainWindow : Window
     private bool _manualDisconnectRequested;
     private bool _suppressLogSelectionSave;
     private bool _isDetailedMode;
+    private bool _isDemoMode;
     private bool _isClosing;
     private bool _shutdownCompleted;
     private bool _resourcesDisposed;
@@ -233,16 +235,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (profile.SourceMode == LogSourceMode.Demo)
-        {
-            Demo_Click(sender, e);
-            return;
-        }
-
         var selectedLogs = new[] { _activeLog }.ToList();
 
         _streamCts = new CancellationTokenSource();
         _manualDisconnectRequested = false;
+        _isDemoMode = false;
         _isConnected = true;
         ClearCpuUsage();
         ConnectButton.IsEnabled = false;
@@ -309,7 +306,11 @@ public partial class MainWindow : Window
                     OnLogEntryReceived,
                     message => Dispatcher.Invoke(() => SetStatus(message)),
                     message => Dispatcher.Invoke(() => AddDiagnostic(message)),
-                    fingerprint => Dispatcher.Invoke(() => TrustUnknownHostKey(profile, fingerprint)),
+                    fingerprint => Dispatcher.Invoke(() =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        SshHostKeyTrust.Verify(profile, fingerprint, PersistHostKey);
+                    }),
                     cancellationToken,
                     usage => Dispatcher.Invoke(() => OnCpuUsageReceived(usage)));
 
@@ -326,6 +327,31 @@ public partial class MainWindow : Window
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _manualDisconnectRequested)
             {
                 throw;
+            }
+            catch (SshHostKeyChangedException change) when (!cancellationToken.IsCancellationRequested && !_manualDisconnectRequested)
+            {
+                var dialog = new HostKeyChangedWindow(profile, change) { Owner = this };
+                if (_isClosing || dialog.ShowDialog() != true)
+                {
+                    SetStatus("Connection cancelled: SSH host key change was not accepted.");
+                    return;
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                try { SshHostKeyTrust.AcceptChange(profile, change, PersistHostKey); }
+                catch (SshProfileException ex)
+                {
+                    SetStatus(ex.Message);
+                    AddDiagnostic(ex.Message);
+                    return;
+                }
+                SetStatus("New SSH host key saved. Reconnecting ...");
+                continue;
+            }
+            catch (Exception ex) when (ex is SshProfileException or SshAuthenticationException)
+            {
+                SetStatus(ex is SshProfileException ? ex.Message : "SSH authentication failed. Check the profile credentials and firewall permissions.");
+                AddDiagnostic("Connection stopped: credentials or host key require attention. No automatic retry.");
+                return;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested && !_manualDisconnectRequested)
             {
@@ -356,6 +382,8 @@ public partial class MainWindow : Window
         var selectedLogs = LogDefinition.All;
 
         _streamCts = new CancellationTokenSource();
+        _isDemoMode = true;
+        _manualDisconnectRequested = false;
         _isConnected = true;
         ClearCpuUsage();
         ConnectButton.IsEnabled = false;
@@ -714,12 +742,11 @@ public partial class MainWindow : Window
 
     private void AddProfile_Click(object sender, RoutedEventArgs e)
     {
+        if (_isConnected) return;
         var profile = new FirewallProfile
         {
             Name = "New firewall",
             Port = 22,
-            UseSophosAdvancedShell = true,
-            SourceMode = LogSourceMode.SophosEventDatabase,
             SelectedLogKeys = [_activeLog.Key]
         };
 
@@ -736,6 +763,7 @@ public partial class MainWindow : Window
 
     private void EditProfile_Click(object sender, RoutedEventArgs e)
     {
+        if (_isConnected) return;
         var existing = SelectedProfile();
         if (existing is null)
         {
@@ -759,6 +787,7 @@ public partial class MainWindow : Window
 
     private void DeleteProfile_Click(object sender, RoutedEventArgs e)
     {
+        if (_isConnected) return;
         var profile = SelectedProfile();
         if (profile is null)
         {
@@ -927,30 +956,10 @@ public partial class MainWindow : Window
         _cpuUsageItems.Clear();
     }
 
-    private bool TrustUnknownHostKey(FirewallProfile profile, string fingerprint)
+    private void PersistHostKey()
     {
-        if (!string.IsNullOrWhiteSpace(profile.ExpectedHostKeySha256))
-        {
-            return true;
-        }
-
-        var result = MessageBox.Show(
-            this,
-            $"Unknown SSH host key for {profile.Host}:\n\n{fingerprint}\n\nTrust this host key and save it to the profile?",
-            "Verify SSH host key",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-
-        if (result != MessageBoxResult.Yes)
-        {
-            SetStatus("SSH host key was not trusted.");
-            return false;
-        }
-
-        profile.ExpectedHostKeySha256 = fingerprint;
-        SaveVault();
-        SetStatus("SSH host key saved: " + fingerprint);
-        return true;
+        if (_vault is null || _isClosing) throw new InvalidOperationException("The profile vault is not available.");
+        _vault.Save();
     }
 
     private FirewallProfile? SelectedProfile()
@@ -973,7 +982,7 @@ public partial class MainWindow : Window
 
     private bool MatchesCurrentStreamMode(LogEntry entry)
     {
-        if (SelectedProfile()?.SourceMode == LogSourceMode.Demo)
+        if (_isDemoMode)
         {
             return true;
         }
