@@ -817,7 +817,7 @@ public partial class MainWindow : Window
         UpdateStreamModeToggle();
         RebuildActiveFieldCache();
         RebuildVisibleRows();
-        SetStatus(_isDetailedMode
+        SetStatus(_activeLog.UsesWebEventDatabase ? "Showing recorded Sophos web transactions from the Event DB." : _isDetailedMode
             ? "Detailed mode: showing enriched Event DB rows."
             : "Fast mode: showing immediate live stream rows.");
     }
@@ -827,7 +827,7 @@ public partial class MainWindow : Window
         StreamModeToggle.Content = _isDetailedMode ? "Detailed mode" : "Fast mode";
         StreamModeToggle.ToolTip = _isDetailedMode
             ? "Detailed mode uses enriched Sophos Event DB rows. Click to switch to fast live stream."
-            : "Fast mode uses immediate conntrack and raw log tails. Click to switch to detailed Event DB rows.";
+            : "Fast mode uses immediate streams; web transactions use the Event DB. Click to switch to detailed mode.";
     }
 
     private void OnLogEntryReceived(LogEntry entry)
@@ -940,7 +940,8 @@ public partial class MainWindow : Window
     {
         var availableFields = GetAvailableFieldKeys().Count;
         var visibleColumns = GetVisibleColumnKeys().Count;
-        var mode = _isDetailedMode ? "Detailed Event DB mode" : "Fast live mode";
+        var mode = _activeLog.UsesWebEventDatabase && !_isDemoMode ? "Recorded web transactions (Event DB)"
+            : _isDetailedMode ? "Detailed Event DB mode" : "Fast live mode";
         SelectedFilesText.Text = $"{_activeLog.DisplayName}. {mode}. {visibleColumns:N0}/{availableFields + 1:N0} column(s) visible. Log and mode switches stay in the same SSH session.";
     }
 
@@ -956,7 +957,7 @@ public partial class MainWindow : Window
             return true;
         }
 
-        return _isDetailedMode
+        return _isDetailedMode || _activeLog.UsesWebEventDatabase
             ? string.Equals(entry.SourceLogFile, "eventdb", StringComparison.OrdinalIgnoreCase)
             : !string.Equals(entry.SourceLogFile, "eventdb", StringComparison.OrdinalIgnoreCase);
     }

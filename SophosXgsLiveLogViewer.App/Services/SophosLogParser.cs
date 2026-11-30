@@ -144,12 +144,6 @@ public static partial class SophosLogParser
             BuildFastConntrackEntry(rawLine, fields, "Firewall", IsNonZero(fields, "fw_rule_id") ? "Firewall Rule" : "Connection Tracking", connectionScope)
         };
 
-        if (IsNonZero(fields, "webfltid") || IsNonZero(fields, "catid"))
-        {
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "HTTP", connectionScope));
-            entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Web Content Policy", connectionScope));
-        }
-
         if (IsNonZero(fields, "appfltid") || IsNonZero(fields, "appid") || IsNonZero(fields, "appcatid"))
         {
             entries.Add(BuildFastConntrackEntry(rawLine, fields, "Content Filtering", "Application", connectionScope));
@@ -208,10 +202,22 @@ public static partial class SophosLogParser
         return true;
     }
 
-    private static LogEntry BuildEntry(string rawLine, string sourceLogFile, IReadOnlyDictionary<string, string> fields, string correlationKey = "")
+    private static LogEntry BuildEntry(string rawLine, string sourceLogFile, Dictionary<string, string> fields, string correlationKey = "")
     {
         var subtype = Get(fields, "log_subtype");
         var status = Get(fields, "status");
+        var web = LogDefinition.IsWebFilterTransaction(Get(fields, "log_type"), Get(fields, "log_component"));
+        if (web)
+        {
+            CopyAlias(fields, "http_category", "category");
+            CopyAlias(fields, "iap", "web_policy_id");
+            if (!LogColumnPolicy.HasDisplayValue(Get(fields, "domain"))
+                && Uri.TryCreate(Get(fields, "url"), UriKind.Absolute, out var url)
+                && url.Scheme is "http" or "https" && url.HostNameType == UriHostNameType.Dns)
+            {
+                fields["domain"] = url.Host;
+            }
+        }
         var action = FirstNonEmpty(status, subtype, Get(fields, "action"), Get(fields, "eventtype"), Get(fields, "reason"));
 
         return new LogEntry
@@ -237,7 +243,8 @@ public static partial class SophosLogParser
             Protocol = Get(fields, "protocol"),
             Message = FirstNonEmpty(Get(fields, "message"), Get(fields, "signature_msg"), Get(fields, "classification"), action),
             RawLine = rawLine,
-            Disposition = ClassifyDisposition(fields),
+            // SFOS records the web policy outcome in log_subtype; a transport status cannot override it.
+            Disposition = web && LogColumnPolicy.HasDisplayValue(subtype) ? ClassifyDecision(subtype) : ClassifyDisposition(fields),
             Fields = fields
         };
     }
@@ -415,6 +422,7 @@ public static partial class SophosLogParser
                 {
                     JsonValueKind.String => property.Value.GetString() ?? string.Empty,
                     JsonValueKind.Number => property.Value.GetRawText(),
+                    JsonValueKind.Null => string.Empty,
                     JsonValueKind.True => "true",
                     JsonValueKind.False => "false",
                     _ => property.Value.GetRawText()
@@ -445,24 +453,24 @@ public static partial class SophosLogParser
         // Free-text messages, URLs and rule names are not policy decisions.
         foreach (var field in DecisionFields)
         {
-            var decision = Get(fields, field).Trim().ToLowerInvariant();
-            switch (decision)
-            {
-                case "deny" or "denied" or "block" or "blocked" or "drop" or "dropped"
-                    or "reject" or "rejected" or "reject and notify" or "fail" or "failed" or "failure" or "error"
-                    or "virus" or "malware" or "malicious" or "infected":
-                    return LogDisposition.Denied;
-                case "allow" or "allowed" or "accept" or "accepted" or "permit" or "permitted"
-                    or "pass" or "passed" or "success" or "successful" or "clean" or "delivered"
-                    or "established" or "decrypt" or "decrypted":
-                    return LogDisposition.Allowed;
-                case "replied":
-                    return LogDisposition.Replied;
-            }
+            var disposition = ClassifyDecision(Get(fields, field));
+            if (disposition != LogDisposition.Neutral) return disposition;
         }
 
         return LogDisposition.Neutral;
     }
+
+    private static LogDisposition ClassifyDecision(string value) => value.Trim().ToLowerInvariant() switch
+    {
+        "deny" or "denied" or "block" or "blocked" or "drop" or "dropped"
+            or "reject" or "rejected" or "reject and notify" or "fail" or "failed" or "failure" or "error"
+            or "virus" or "malware" or "malicious" or "infected" => LogDisposition.Denied,
+        "allow" or "allowed" or "accept" or "accepted" or "permit" or "permitted"
+            or "pass" or "passed" or "success" or "successful" or "clean" or "delivered"
+            or "established" or "decrypt" or "decrypted" => LogDisposition.Allowed,
+        "replied" => LogDisposition.Replied,
+        _ => LogDisposition.Neutral
+    };
 
     private static readonly string[] DecisionFields = ["action", "status", "log_subtype"];
 

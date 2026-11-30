@@ -283,11 +283,12 @@ printf '__SXLV_DIAG__%sInitial rowid window: %s..%s\n' "$SXLV_SEP" "$SXLV_START"
 while true; do
     SXLV_EMIT_CPU
     SXLV_EMIT_HEALTH
-    sqlite3 -noheader -separator "$SXLV_SEP" "$SXLV_DB" "select rowid,* from \"$SXLV_QTABLE\" where rowid > $SXLV_START order by rowid limit 500;" | while IFS= read -r SXLV_ROW; do
-        printf '__SXLV_ROW__%s%s\n' "$SXLV_SEP" "$SXLV_ROW"
-    done
-    SXLV_NEWLAST="$(sqlite3 "$SXLV_DB" "select coalesce(max(rowid),$SXLV_START) from \"$SXLV_QTABLE\";")"
-    SXLV_START="$SXLV_NEWLAST"
+    # Fence this page before reading it so concurrent inserts remain on the next page.
+    if SXLV_END="$(sqlite3 "$SXLV_DB" "select coalesce(max(rowid),$SXLV_START) from (select rowid from \"$SXLV_QTABLE\" where rowid > $SXLV_START order by rowid limit 500);")" && [ "$SXLV_END" -gt "$SXLV_START" ]; then
+        if sqlite3 -noheader -separator "$SXLV_SEP" "$SXLV_DB" "select '__SXLV_ROW__',rowid,* from \"$SXLV_QTABLE\" where rowid > $SXLV_START and rowid <= $SXLV_END order by rowid;"; then
+            SXLV_START="$SXLV_END"
+        fi
+    fi
     sleep 0.25
 done
 """;

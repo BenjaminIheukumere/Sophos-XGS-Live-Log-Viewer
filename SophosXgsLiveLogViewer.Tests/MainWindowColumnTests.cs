@@ -79,6 +79,7 @@ public sealed class MainWindowColumnTests
                 Assert.Single(Keys(grid));
                 Assert.Single(picker.Items.OfType<MenuItem>(), item => item.IsChecked);
                 VerifyFlowUpdates(window, grid);
+                VerifyWebFilter(window, grid, source);
                 VerifyProfileEditorAndHostKeyDialog();
                 CpuToolbarLayoutTests.Verify(window);
             }
@@ -229,6 +230,31 @@ public sealed class MainWindowColumnTests
     {
         Call(window, "OnLogEntryReceived", SophosLogParser.Parse(raw, source));
         Call(window, "DrainPendingEntries");
+    }
+
+    private static void VerifyWebFilter(MainWindow window, DataGrid grid, ComboBox source)
+    {
+        Call(window, "Clear_Click", window, new RoutedEventArgs());
+        source.SelectedItem = LogDefinition.Find("web_filter");
+        const string web = "log_type=\"Content Filtering\" log_component=HTTP log_subtype=Denied url=https://docs.example/a src_ip=192.0.2.1 dst_ip=203.0.113.5 dst_port=443 http_category=Education user_name=test reason=Policy web_policy=Default iap=13 fw_rule_id=30";
+        Receive(window, web, "/log/awarrenhttp.log");
+        Receive(window, "log_type=\"Content Filtering\" log_component=\"Web Content Policy\" log_subtype=Alert", "eventdb");
+        Receive(window, web, "eventdb");
+        foreach (var detailed in new[] { false, true, false })
+        {
+            SetDetailedMode(window, detailed);
+            var entry = Assert.Single(grid.Items.Cast<LogEntry>());
+            Assert.Equal(LogDisposition.Denied, entry.Disposition);
+            Assert.Equal("docs.example", entry.Fields["domain"]);
+            Assert.Contains("domain", Keys(grid));
+            Assert.Contains("url", Keys(grid));
+            Assert.InRange(grid.Columns.Count, 1, 11);
+        }
+        source.SelectedItem = LogDefinition.Find("web_content_policy");
+        Assert.Equal("Alert", Assert.Single(grid.Items.Cast<LogEntry>()).Subtype);
+        source.SelectedItem = LogDefinition.Find("web_filter");
+        Receive(window, web.Replace("Denied", "Allowed"), "eventdb");
+        Assert.Equal(2, grid.Items.Count);
     }
 
     private static ContextMenu OpenPicker(MainWindow window)

@@ -34,6 +34,11 @@ public sealed record LogDefinition(string Key, string DisplayName, IReadOnlyList
         return DisplayName;
     }
 
+    public bool UsesWebEventDatabase => Key is "web_filter" or "web_content_policy";
+
+    internal static bool IsWebFilterTransaction(string type, string component) =>
+        Is(type, "Content Filtering") && (Is(component, "HTTP") || Is(component, "HTTPS") || Is(component, "HTTP/HTTPS"));
+
     public bool MatchesEvent(LogEntry entry)
     {
         if (AllowsFastFileFallback(Key)
@@ -66,7 +71,7 @@ public sealed record LogDefinition(string Key, string DisplayName, IReadOnlyList
             "system" => IsEvent(type) && ContainsAny(component, "System", "HTTPS", "Gateway", "Interface", "HA", "RED", "DHCP", "DNS", "Appliance", "Version", "Health"),
             "vpn" => ContainsAny(type, "IPsec", "SSL VPN", "L2TP", "PPTP") || ContainsAny(component, "VPN", "IPsec", "SSL VPN", "L2TP", "PPTP"),
             "web_content_policy" => Is(type, "Content Filtering") && ContainsAny(component, "Web Content Policy"),
-            "web_filter" => Is(type, "Content Filtering") && ContainsAny(component, "HTTP", "HTTPS"),
+            "web_filter" => IsWebFilterTransaction(type, component),
             "web_server_protection" => Is(type, "WAF") || ContainsAny(component, "Web Application Firewall"),
             "zero_day_protection" => Is(type, "Sandbox") || ContainsAny(type, "Zero Day", "Zero-day") || ContainsAny(component, "Sandbox"),
             _ => false

@@ -95,8 +95,8 @@ public static class LogColumnPolicy
             ],
             "web_filter" =>
             [
-                "log_subtype", "src_ip", "user_name", "url", "category", "reason", "dst_ip",
-                "dst_port", "web_policy", "web_policy_id", "domain", "message", "fw_rule_id"
+                "log_subtype", "src_ip", "domain", "url", "category", "user_name", "reason", "dst_ip",
+                "dst_port", "web_policy", "web_policy_id", "message", "fw_rule_id"
             ],
             "web_content_policy" =>
             [

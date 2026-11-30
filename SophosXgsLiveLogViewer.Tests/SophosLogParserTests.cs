@@ -276,7 +276,7 @@ public sealed class SophosLogParserTests
         var entries = SophosLogParser.ParseConntrackFastEvents(raw);
 
         Assert.Contains(entries, entry => entry.LogType == "Firewall");
-        Assert.Contains(entries, entry => entry.LogType == "Content Filtering" && entry.Component == "HTTP");
+        Assert.DoesNotContain(entries, entry => entry.LogType == "Content Filtering" && entry.Component is "HTTP" or "Web Content Policy");
         Assert.Contains(entries, entry => entry.LogType == "Content Filtering" && entry.Component == "Application");
         Assert.Contains(entries, entry => entry.LogType == "IDP" && entry.Component == "IPS");
         Assert.Contains(entries, entry => entry.LogType == "SSL" && entry.Component == "SSL/TLS Inspection");
