@@ -24,6 +24,8 @@ public sealed class MainWindowColumnTests
             {
                 // Never show the window: no vault access, SSH connection or update request.
                 app = new App.App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                // Drain Application.Startup before the production StartupUri is assigned by XAML.
+                app.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 app.InitializeComponent();
                 window = new MainWindow();
                 var grid = (DataGrid)window.FindName("LogGrid");
@@ -78,6 +80,7 @@ public sealed class MainWindowColumnTests
                 Assert.Single(picker.Items.OfType<MenuItem>(), item => item.IsChecked);
                 VerifyFlowUpdates(window, grid);
                 VerifyProfileEditorAndHostKeyDialog();
+                CpuToolbarLayoutTests.Verify(window);
             }
             catch (Exception ex)
             {

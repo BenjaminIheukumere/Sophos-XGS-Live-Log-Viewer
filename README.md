@@ -24,7 +24,7 @@ It is built for firewall troubleshooting when you do not want to deploy or recon
   * Per-firewall profiles
   * Local encrypted credential vault protected by a master password
   * Strict SSH mode by default with host key trust-on-first-use and fingerprint pinning
-  * Appliance CPU usage display after live firewall telemetry is available
+  * Live appliance CPU usage: total and per-core values stay above the counters. When the cores do not fit inline, select the core-count button for a scrollable breakdown. The filter controls keep their space.
   * Automatic update check against GitHub Releases on startup
   * Demo mode for parser, filter and UI testing without a firewall
 

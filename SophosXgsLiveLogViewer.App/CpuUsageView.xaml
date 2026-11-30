@@ -1,0 +1,73 @@
+<UserControl x:Class="SophosXgsLiveLogViewer.App.CpuUsageView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:SophosXgsLiveLogViewer.App"
+             SizeChanged="View_SizeChanged">
+    <UserControl.Resources>
+        <DataTemplate x:Key="UsageChip">
+            <Border x:Name="Chip" Height="26" Margin="2" Padding="4,0"
+                    CornerRadius="4" BorderThickness="1" Background="#102535"
+                    BorderBrush="{StaticResource BorderBrushSoft}">
+                <TextBlock Text="{Binding DisplayText}" FontSize="11" FontWeight="SemiBold"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding State}" Value="Low">
+                    <Setter TargetName="Chip" Property="Background" Value="#103522" />
+                    <Setter TargetName="Chip" Property="BorderBrush" Value="{StaticResource AccentGreenBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="Medium">
+                    <Setter TargetName="Chip" Property="Background" Value="#3A300D" />
+                    <Setter TargetName="Chip" Property="BorderBrush" Value="#FFC857" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding State}" Value="High">
+                    <Setter TargetName="Chip" Property="Background" Value="#3B141B" />
+                    <Setter TargetName="Chip" Property="BorderBrush" Value="#FF4D6D" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+    <StackPanel x:Name="UsageStrip" Visibility="Collapsed" Orientation="Horizontal"
+                VerticalAlignment="Center" HorizontalAlignment="Right">
+        <ContentControl x:Name="TotalChip" Width="92" ContentTemplate="{StaticResource UsageChip}" />
+        <ItemsControl x:Name="InlineCores" ItemTemplate="{StaticResource UsageChip}">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" ItemWidth="{x:Static local:CpuUsageView.ChipWidth}" ItemHeight="30" />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+        </ItemsControl>
+        <ToggleButton x:Name="CoreButton" Visibility="Collapsed" Width="112"
+                      ToolTip="Show live usage for each CPU core"
+                      AutomationProperties.Name="Show CPU core usage">
+            <ToggleButton.Style>
+                <Style TargetType="ToggleButton" BasedOn="{StaticResource {x:Type ToggleButton}}">
+                    <Style.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="IsHitTestVisible" Value="False" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </ToggleButton.Style>
+        </ToggleButton>
+        <Popup x:Name="CorePopup" PlacementTarget="{Binding ElementName=CoreButton}"
+               Placement="Bottom" StaysOpen="False"
+               IsOpen="{Binding IsChecked, ElementName=CoreButton, Mode=TwoWay}"
+               Opened="CorePopup_Opened" Closed="CorePopup_Closed">
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrushSoft}"
+                    BorderThickness="1" CornerRadius="4" Padding="8">
+                <ScrollViewer x:Name="CoreScroller" Width="328" MaxHeight="242" Focusable="True"
+                              AutomationProperties.Name="CPU usage by core" PreviewKeyDown="CoreScroller_KeyDown"
+                              HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="CoreDetails" ItemTemplate="{StaticResource UsageChip}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel ItemWidth="{x:Static local:CpuUsageView.ChipWidth}" ItemHeight="30" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+        </Popup>
+    </StackPanel>
+</UserControl>

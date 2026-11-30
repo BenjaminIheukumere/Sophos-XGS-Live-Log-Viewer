@@ -32,7 +32,6 @@ public partial class MainWindow : Window
     private readonly ConcurrentQueue<LogEntry> _pendingEntries = new();
     private readonly ObservableCollection<string> _diagnostics = [];
     private readonly ObservableCollection<FilterCondition> _filterConditions = [];
-    private readonly ObservableCollection<CpuUsageItem> _cpuUsageItems = [];
     private readonly List<FieldOption> _filterFieldOptions = [];
     private readonly Dictionary<string, HashSet<string>> _availableFieldsByLog = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<string>> _populatedFieldsByLog = new(StringComparer.OrdinalIgnoreCase);
@@ -70,7 +69,6 @@ public partial class MainWindow : Window
         ActiveLogCombo.ItemsSource = LogDefinition.All;
         DiagnosticsList.ItemsSource = _diagnostics;
         ActiveFiltersItemsControl.ItemsSource = _filterConditions;
-        CpuItemsControl.ItemsSource = _cpuUsageItems;
         FilterConnectorBox.ItemsSource = new[] { "AND", "OR" };
         FilterConnectorBox.SelectedIndex = 0;
         StreamModeToggle.IsChecked = false;
@@ -923,38 +921,9 @@ public partial class MainWindow : Window
             : "Live display resumed.");
     }
 
-    private void OnCpuUsageReceived(ApplianceCpuUsage usage)
-    {
-        var items = new List<(string Label, double Percent)>
-        {
-            ("Total", usage.TotalUsagePercent)
-        };
+    private void OnCpuUsageReceived(ApplianceCpuUsage usage) => CpuView.Update(usage);
 
-        items.AddRange(usage.Cores
-            .OrderBy(core => ParseCpuCoreIndex(core.Name))
-            .Select(core => (FormatCpuCoreLabel(core.Name), core.UsagePercent)));
-
-        for (var index = _cpuUsageItems.Count - 1; index >= items.Count; index--)
-        {
-            _cpuUsageItems.RemoveAt(index);
-        }
-
-        for (var index = 0; index < items.Count; index++)
-        {
-            if (index >= _cpuUsageItems.Count)
-            {
-                _cpuUsageItems.Add(new CpuUsageItem());
-            }
-
-            _cpuUsageItems[index].Label = items[index].Label;
-            _cpuUsageItems[index].UsagePercent = items[index].Percent;
-        }
-    }
-
-    private void ClearCpuUsage()
-    {
-        _cpuUsageItems.Clear();
-    }
+    private void ClearCpuUsage() => CpuView.Clear();
 
     private void PersistHostKey()
     {
@@ -1319,20 +1288,6 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private static string FormatCpuCoreLabel(string name)
-    {
-        return name.StartsWith("cpu", StringComparison.OrdinalIgnoreCase) && name.Length > 3
-            ? "C" + name[3..]
-            : name;
-    }
-
-    private static int ParseCpuCoreIndex(string name)
-    {
-        return name.StartsWith("cpu", StringComparison.OrdinalIgnoreCase)
-            && int.TryParse(name[3..], out var index)
-                ? index
-                : int.MaxValue;
-    }
 
     private static string FormatVersion(Version version)
     {
