@@ -15,10 +15,14 @@ internal static class CpuToolbarLayoutTests
         var toolbar = window.InvestigationToolbar;
         var parent = (Border)toolbar.Parent;
         parent.Child = null;
+        // Windows may cap native window sizes on small CI desktops. Give the real WPF toolbar
+        // an explicit test surface so each requested width is actually exercised.
+        var surface = new Canvas();
+        surface.Children.Add(toolbar);
         var host = new Window
         {
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Width = 1180, Height = 96,
-            ShowInTaskbar = false, ShowActivated = false, Opacity = 0, Content = toolbar
+            ShowInTaskbar = false, ShowActivated = false, Opacity = 0, Content = surface
         };
         var view = window.CpuView;
         static ApplianceCpuUsage Sample(int count, int tick = 0) => new(DateTimeOffset.UtcNow, 80,
@@ -37,8 +41,9 @@ internal static class CpuToolbarLayoutTests
             Assert.Equal(Visibility.Collapsed, view.UsageStrip.Visibility);
             foreach (var width in new[] { 1180, 1366, 1680, 1920 })
             {
-                host.Width = width;
+                toolbar.Width = width - toolbar.Margin.Left - toolbar.Margin.Right;
                 Layout();
+                Assert.Equal(toolbar.Width, toolbar.ActualWidth, 1);
                 var filterBounds = Bounds(window.FilterEditor);
                 foreach (var count in new[] { 0, 4, 24, 64, 256 })
                 {
@@ -72,7 +77,7 @@ internal static class CpuToolbarLayoutTests
                 }
             }
 
-            host.Width = 1180;
+            toolbar.Width = 1180 - toolbar.Margin.Left - toolbar.Margin.Right;
             Layout();
             view.CoreButton.IsChecked = true;
             Layout();
@@ -114,6 +119,8 @@ internal static class CpuToolbarLayoutTests
             view.Clear();
             host.Content = null;
             host.Close();
+            surface.Children.Remove(toolbar);
+            toolbar.ClearValue(FrameworkElement.WidthProperty);
             parent.Child = toolbar;
         }
     }
